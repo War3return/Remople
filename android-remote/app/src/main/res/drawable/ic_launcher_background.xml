@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 리모플 아이콘 바탕: 로고 원본의 바탕색 (tools/logo/build.ps1이 찍어 주는 "바탕색"과 같아야 한다) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#050A12" />
+</shape>

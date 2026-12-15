@@ -1,0 +1,8 @@
+<Project>
+  <!-- OneDrive 동기화 부담을 줄이려고 빌드 산출물(bin/obj)을 OneDrive 밖에 둔다 -->
+  <PropertyGroup>
+    <ArtifactsRoot>$(LOCALAPPDATA)\AppPlayerBuild\</ArtifactsRoot>
+    <BaseIntermediateOutputPath>$(ArtifactsRoot)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(ArtifactsRoot)bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+</Project>

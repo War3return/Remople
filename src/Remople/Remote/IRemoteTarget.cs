@@ -1,0 +1,45 @@
+namespace Remople.Remote;
+
+/// <summary>
+/// 화면 한 장. Bgra=false면 RGB(픽셀당 3바이트), true면 BGRA(4바이트). 줄 사이 여백은 없다.
+/// Pixels는 다음 몇 장이 나올 때까지만 유효하다 (받은 쪽은 곧바로 압축해서 넘긴다).
+/// </summary>
+sealed record RemoteFrame(int Width, int Height, bool Bgra, ReadOnlyMemory<byte> Pixels)
+{
+    public int BytesPerPixel => Bgra ? 4 : 3;
+}
+
+/// <summary>
+/// 폰으로 보낼 수 있는 화면 하나: LD플레이어 창(<see cref="Ld.LdTarget"/>) 또는 PC 프로그램 창(<see cref="Win.WindowTarget"/>).
+/// 원격 세션 하나가 하나씩 만들어 쓰고 끝나면 버린다.
+/// </summary>
+interface IRemoteTarget : IAsyncDisposable
+{
+    /// <summary>화면이 반시계로 몇 번(90°×N) 돌아가 있는지. 폰이 그만큼 돌려서 보여 준다.</summary>
+    int Rotation { get; }
+
+    /// <summary>안드로이드 글자 칸이 열려 있는지 (알 수 없으면 항상 false).</summary>
+    bool ImeShown { get; }
+    event Action<bool>? ImeShownChanged;
+
+    /// <summary>바뀐 화면을 계속 내보낸다. 긴 변이 maxEdge를 넘지 않게 줄일 수 있으면 줄인다.</summary>
+    IAsyncEnumerable<RemoteFrame> StreamFramesAsync(int maxEdge, CancellationToken ct);
+
+    /// <summary>
+    /// 터치. finger=폰의 손가락 번호, u/v=폰에 보이는(똑바로 세운) 화면 위 0~1,
+    /// rotation=그 화면을 보낼 때의 회전, down=누름·이동이면 true / 떼면 false.
+    /// </summary>
+    void Touch(int finger, double u, double v, int rotation, bool down);
+
+    /// <summary>닿아 있는 손가락을 모두 뗀다 (연결이 끊길 때).</summary>
+    void ReleaseTouches();
+
+    /// <summary>GoBack, GoHome, AppSwitch, AudioVolumeUp, AudioVolumeDown …</summary>
+    void PressNamedKey(string name);
+
+    /// <summary>폰 키보드로 쓴 글자를 넣는다 (한글 포함).</summary>
+    Task SendTextAsync(string text);
+
+    /// <summary>48kHz 모노 16비트 PCM. 소리를 못 보내는 대상이면 바로 끝난다.</summary>
+    IAsyncEnumerable<ReadOnlyMemory<byte>> StreamAudioAsync(CancellationToken ct);
+}

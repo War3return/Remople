@@ -1,0 +1,23 @@
+# 빌드 산출물 (Directory.Build.props로 대부분 %LOCALAPPDATA%\AppPlayerBuild에 나간다)
+bin/
+obj/
+build/
+.gradle/
+.idea/
+.vs/
+*.user
+
+# PC마다 다른 설정
+android-remote/local.properties
+
+# 빌드해서 만드는 파일 (android-remote/build.ps1)
+src/Remople/Assets/remople.apk
+src/Remople/Assets/remople.version
+
+# 테일스케일 내장 시험용 앱 (개발 중에만 씀)
+android-remote/tstest/
+
+# 서명 키는 저장소 밖(%USERPROFILE%\.appplayer-signing)에 두지만 혹시 몰라서
+*.jks
+*.keystore
+signing.properties

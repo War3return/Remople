@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 적응형 아이콘: 폰마다 다른 모양(원·둥근 네모)으로 잘려도 심볼이 안 잘린다.
+     앞 그림(drawable-xxxhdpi/ic_launcher_foreground.png)은 tools/logo/build.ps1이 만든다 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>

@@ -1,0 +1,68 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- 10.0.22621: LD플레이어 창 캡처(Windows Graphics Capture)의 테두리 끄기 API까지 쓰려고 이 SDK로 잡는다.
+         실행은 Windows 10 2004(19041)부터 되고, 없는 API는 실행 중에 확인하고 건너뛴다 -->
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Remople</AssemblyName>
+    <RootNamespace>Remople</RootNamespace>
+    <!-- 보이는 이름은 "리모플", 식별자는 Remople. 한 번 배포한 뒤에는 실행 파일 이름과
+         Velopack 식별자(release.ps1의 -u)를 바꾸면 자동 업데이트가 끊긴다 -->
+    <Product>리모플</Product>
+    <AssemblyTitle>리모플</AssemblyTitle>
+    <!-- 실행 파일·창·작업 표시줄 아이콘 (tools/logo/build.ps1이 만든다) -->
+    <ApplicationIcon>Assets\remople.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- 배포 버전. release.ps1이 이 값으로 Velopack 패키지를 만든다 (올릴 때마다 올린다) -->
+    <Version>1.0.0</Version>
+    <!-- 자동 업데이트(Velopack)가 WPF보다 먼저 돌아야 해서 Main을 직접 둔다 (App.xaml.cs) -->
+    <StartupObject>Remople.App</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Include="App.xaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 창 머리에 넣는 로고 심볼 (tools/logo/build.ps1이 만든다) -->
+    <Resource Include="Assets\logo.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 폰 원격 접속용 내장 웹 서버 -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 폰 브라우저로 열 때 보여 주는 원격 화면 -->
+    <EmbeddedResource Include="Remote\remote.html" LogicalName="remote.html" />
+    <!-- 폰 홈 화면 설치(PWA) 아이콘 -->
+    <EmbeddedResource Include="Remote\icon-192.png" LogicalName="icon-192.png" />
+    <EmbeddedResource Include="Remote\icon-512.png" LogicalName="icon-512.png" />
+    <!-- 폰 원격 전용 앱 (android-remote/build.ps1로 만든다). 원격 서버가 /app.apk 로 내려준다 -->
+    <EmbeddedResource Include="Assets\remople.apk" LogicalName="remople.apk" Condition="Exists('Assets\remople.apk')" />
+    <!-- 그 APK의 versionCode (폰 앱 자동 업데이트용, /api/app) -->
+    <EmbeddedResource Include="Assets\remople.version" LogicalName="remople.version" Condition="Exists('Assets\remople.version')" />
+    <!-- LD플레이어에 여러 손가락 터치를 넣는 도우미 (tools/ld-touch/build.ps1이 만든다) -->
+    <EmbeddedResource Include="Assets\ldtouch.dex" LogicalName="ldtouch.dex" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 앱 내장 테일스케일 보조 프로그램 (tsbridge/build.ps1로 만든다). 원격을 켜면 같이 실행된다 -->
+    <None Include="$(LOCALAPPDATA)\AppPlayerBuild\tsbridge\remople-ts.exe" Link="remople-ts.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" Condition="Exists('$(LOCALAPPDATA)\AppPlayerBuild\tsbridge\remople-ts.exe')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.*" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <!-- LD플레이어 창 캡처: 잡은 화면(GPU 텍스처)을 읽어 오는 Direct3D 11 -->
+    <PackageReference Include="Vortice.Direct3D11" Version="3.*" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#16171B">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<title>리모플</title>
+<style>
+  :root { --bg:#16171B; --panel:#1E1F25; --line:#2C2E36; --text:#ECEDF2; --sub:#8E909C; --accent:#4F8CFF; --ok:#3DD68C; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,"Malgun Gothic",sans-serif; overscroll-behavior:none; }
+  #home { padding:20px 18px; max-width:560px; margin:0 auto; }
+  h1 { font-size:22px; margin:6px 0 4px; }
+  .sub { color:var(--sub); font-size:13px; }
+  .row { display:flex; align-items:center; gap:10px; padding:14px 2px; border-bottom:1px solid var(--line); }
+  .dot { width:8px; height:8px; border-radius:50%; background:#4A4C57; flex:none; }
+  .dot.on { background:var(--ok); } .dot.boot { background:var(--accent); }
+  .grow { flex:1; min-width:0; }
+  .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .meta { font-size:12px; color:var(--sub); margin-top:2px; }
+  button { font:inherit; font-size:14px; color:var(--text); background:var(--panel); border:1px solid var(--line);
+    border-radius:8px; padding:8px 14px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; }
+  select { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:4px 6px; }
+  .opts { margin-top:18px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+
+  #player { position:fixed; inset:0; display:none; flex-direction:column; background:#000; }
+  #stage { flex:1; position:relative; overflow:hidden; touch-action:none; }
+  #cv { position:absolute; inset:0; width:100%; height:100%; touch-action:none; }
+  #status { position:absolute; left:0; right:0; top:42%; text-align:center; color:var(--sub); font-size:14px; pointer-events:none; }
+  #bar { display:flex; justify-content:space-around; align-items:center; background:var(--panel);
+    padding:4px 2px calc(4px + env(safe-area-inset-bottom)); }
+  #bar button { background:none; border:none; color:#C9CBD4; font-size:19px; padding:8px 10px; min-width:40px; }
+  #textbox { display:none; position:absolute; left:8px; right:8px; bottom:8px; gap:8px; }
+  #textbox input { flex:1; min-width:0; font:inherit; font-size:16px; padding:10px; border-radius:8px;
+    border:1px solid var(--line); background:#24262D; color:var(--text); }
+</style>
+</head>
+<body>
+
+<div id="home">
+  <h1>리모플</h1>
+  <div class="sub" id="homeSub">불러오는 중…</div>
+  <div id="list"></div>
+  <div class="opts sub">
+    화질
+    <select id="quality">
+      <option value="720">가볍게 (720)</option>
+      <option value="1080">보통 (1080)</option>
+      <option value="1600">선명하게 (1600)</option>
+    </select>
+    <span>밖에서 데이터로 쓸 땐 '가볍게'를 추천합니다</span>
+  </div>
+  <div class="opts sub" id="apkBox" style="display:none">
+    <a href="/app.apk" download><button class="primary">안드로이드 전용 앱 받기 (추천)</button></a>
+    <span>설치한 뒤 앱에서 PC 화면의 QR을 한 번 찍으면 됩니다. 주소창 없이 전체 화면으로 더 부드럽게 쓸 수 있습니다.</span>
+  </div>
+  <div class="opts sub" id="installBox" style="display:none">
+    <button class="primary" id="installBtn">폰에 앱으로 설치</button>
+    <span>홈 화면 아이콘으로 바로 열립니다</span>
+  </div>
+  <div class="opts sub" id="installHint" style="display:none"></div>
+</div>
+
+<div id="player">
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="status">연결하는 중…</div>
+    <div id="textbox">
+      <input id="textin" placeholder="보낼 글자 (한글 가능)" enterkeyhint="send" autocomplete="off">
+      <button class="primary" id="textsend">보내기</button>
+    </div>
+  </div>
+  <div id="bar">
+    <button data-act="list" aria-label="목록">☰</button>
+    <button data-key="AudioVolumeDown" aria-label="볼륨 작게">−</button>
+    <button data-key="AudioVolumeUp" aria-label="볼륨 크게">+</button>
+    <button data-key="GoBack" aria-label="뒤로">◁</button>
+    <button data-key="GoHome" aria-label="홈">○</button>
+    <button data-key="AppSwitch" aria-label="최근 앱">□</button>
+    <button data-act="text" aria-label="글자 입력">⌨</button>
+    <button data-act="audio" id="audioBtn" aria-label="소리 켜기">🔇</button>
+    <button data-act="full" aria-label="전체 화면">⛶</button>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const cv = $('#cv'), ctx = cv.getContext('2d');
+const qualitySel = $('#quality');
+qualitySel.value = localStorage.getItem('quality') || '1080';
+qualitySel.onchange = () => { localStorage.setItem('quality', qualitySel.value); };
+
+// ---------- 폰에 앱으로 설치 (PWA) ----------
+// 설치는 HTTPS 주소에서만 된다. 이미 설치한 앱으로 열었으면 아무것도 안 보인다.
+const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+if (/Android/i.test(navigator.userAgent)) $('#apkBox').style.display = 'flex';
+let installEvent = null;
+if (window.isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installEvent = e;
+  $('#installBox').style.display = 'flex';
+  $('#installHint').style.display = 'none';
+});
+window.addEventListener('appinstalled', () => {
+  $('#installBox').style.display = 'none';
+  const h = $('#installHint');
+  h.textContent = '설치했습니다. 이제 홈 화면의 "리모플" 아이콘으로 여세요.';
+  h.style.display = 'flex';
+});
+$('#installBtn').onclick = async () => {
+  if (!installEvent) return;
+  installEvent.prompt();
+  await installEvent.userChoice;
+  installEvent = null;
+  $('#installBox').style.display = 'none';
+};
+if (!installed) {
+  const h = $('#installHint');
+  h.textContent = window.isSecureContext
+    ? '설치 버튼이 안 보이면 브라우저 메뉴(⋮)에서 "홈 화면에 추가" 또는 "앱 설치"를 누르세요.'
+    : '폰에 앱으로 설치하려면 PC 원격 창의 "Tailscale HTTPS" QR로 접속해 주세요.';
+  h.style.display = 'flex';
+}
+
+let ws = null, current = null, bitmap = null, drawRect = null, lastAspect = 0;
+const inPlayer = () => $('#player').style.display === 'flex';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- 목록 ----------
+
+async function fetchInstances() {
+  const r = await fetch('/api/instances');
+  if (r.status === 401) { location.reload(); return []; }
+  return r.json();
+}
+
+async function loadList() {
+  let items;
+  try { items = await fetchInstances(); } catch { $('#homeSub').textContent = 'PC에 연결할 수 없습니다'; return; }
+  $('#homeSub').textContent = items.length ? `인스턴스 ${items.length}개` : 'PC에서 인스턴스를 먼저 만들어 주세요';
+  const list = $('#list');
+  list.innerHTML = '';
+  for (const it of items) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = '<span class="dot"></span><div class="grow"><div class="name"></div><div class="meta"></div></div>';
+    row.querySelector('.dot').classList.add(it.booted ? 'on' : it.running ? 'boot' : 'off');
+    row.querySelector('.name').textContent = it.name;
+    row.querySelector('.meta').textContent = (it.booted ? '실행 중' : it.running ? '켜는 중' : '꺼짐') + ` · ${it.width}×${it.height}`;
+
+    const main = document.createElement('button');
+    main.className = 'primary';
+    main.textContent = it.booted ? '열기' : it.running ? '켜는 중…' : '켜기';
+    main.disabled = it.running && !it.booted;
+    main.onclick = async () => {
+      if (it.booted) return openPlayer(it);
+      main.disabled = true; main.textContent = '켜는 중…';
+      const r = await fetch(`/api/instances/${encodeURIComponent(it.avd)}/start`, { method: 'POST' });
+      if (!r.ok) { alertBox(await r.text()); return loadList(); }
+      waitBoot(it.avd);
+    };
+    row.appendChild(main);
+
+    if (it.running && it.canStop !== false) {   // PC 프로그램 창은 폰에서 끄지 않는다
+      const stop = document.createElement('button');
+      stop.textContent = '끄기';
+      stop.onclick = async () => {
+        stop.disabled = true; stop.textContent = '끄는 중…';
+        await fetch(`/api/instances/${encodeURIComponent(it.avd)}/stop`, { method: 'POST' });
+        loadList();
+      };
+      row.appendChild(stop);
+    }
+    list.appendChild(row);
+  }
+}
+
+async function waitBoot(avd) {
+  for (let i = 0; i < 90; i++) {
+    await sleep(2000);
+    if (inPlayer()) return;
+    const items = await fetchInstances();
+    const it = items.find(x => x.avd === avd);
+    if (it && it.booted) return openPlayer(it);
+    loadList();
+  }
+}
+
+function alertBox(msg) { $('#homeSub').textContent = msg || '실패했습니다'; }
+
+// ---------- 플레이어 ----------
+
+function openPlayer(it) {
+  current = it;
+  $('#home').style.display = 'none';
+  $('#player').style.display = 'flex';
+  history.pushState({ player: 1 }, '');
+  connect();
+}
+
+function closePlayer() {
+  current = null;
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  resetDecoder();
+  if (bitmap) { bitmap.close(); bitmap = null; }
+  $('#player').style.display = 'none';
+  $('#home').style.display = 'block';
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  loadList();
+}
+
+// 폰의 뒤로 가기 제스처 = 안드로이드 뒤로 가기 (목록은 ☰ 버튼으로)
+window.addEventListener('popstate', () => {
+  if (!inPlayer()) return;
+  send({ k: 'key', n: 'GoBack' });
+  history.pushState({ player: 1 }, '');
+});
+
+// ---------- 화면 받기: H.264(HTTPS + WebCodecs) 또는 JPEG ----------
+
+// WebCodecs는 HTTPS에서만 동작한다. 한 번 실패하면 이 탭에서는 JPEG로 쓴다.
+const canH264 = 'VideoDecoder' in window && window.isSecureContext;
+let decoder = null, chunkTs = 0, picRot = 0, statusTimer = 0;
+const pendingRot = [];   // 디코더에 넣은 순서대로 회전값 (나오는 순서도 같다)
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const codec = canH264 && !sessionStorage.getItem('noH264') ? 'h264' : 'jpeg';
+  ws = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(current.avd)}?q=${qualitySel.value}&codec=${codec}`);
+  ws.binaryType = 'arraybuffer';
+  setStatus('연결하는 중…');
+  ws.onopen = () => { if (audioOn) send({ k: 'audio', on: true }); };
+  ws.onmessage = e => {
+    if (typeof e.data === 'string') return onText(JSON.parse(e.data));
+    const u8 = new Uint8Array(e.data);
+    switch (u8[0]) {
+      case 1: onJpeg(u8.subarray(1)); break;
+      case 2: onH264Frame(u8); break;
+      case 3: onAudio(e.data); break;
+      case 4: onH264Config(u8.subarray(1)); break;
+    }
+  };
+  ws.onclose = () => {
+    resetDecoder();
+    if (!current) return;
+    setStatus('연결이 끊겼습니다. 다시 연결하는 중…');
+    setTimeout(() => { if (current) connect(); }, 1500);
+  };
+}
+
+function onText(msg) {
+  if (msg.k === 'ime') {
+    // 안드로이드 글자 칸이 열리면 입력 칸을 띄운다 (브라우저는 버튼을 눌러야 키보드가 뜰 수 있다)
+    $('#textbox').style.display = msg.on ? 'flex' : 'none';
+    if (msg.on) $('#textin').focus(); else $('#textin').blur();
+    return;
+  }
+  if (msg.k !== 'codec') return;
+  const hint = msg.v === 'h264'
+    ? `H.264로 연결됨${msg.enc === 'h264_nvenc' ? ' (GPU 인코딩)' : ''}`
+    : (location.protocol === 'https:' ? 'JPEG로 연결됨' : 'JPEG로 연결됨 · Tailscale HTTPS 주소로 열면 더 부드럽습니다');
+  flashStatus(hint);
+}
+
+async function onJpeg(data) {
+  try { setPicture(await createImageBitmap(new Blob([data], { type: 'image/jpeg' })), 0); }
+  catch { }
+  finally { send({ k: 'ack' }); }   // 다 그렸으니 다음 장을 보내 달라
+}
+
+function onH264Config(avcc) {
+  resetDecoder();
+  const hex = b => b.toString(16).padStart(2, '0');
+  const codec = `avc1.${hex(avcc[1])}${hex(avcc[2])}${hex(avcc[3])}`;
+  try {
+    decoder = new VideoDecoder({
+      output: frame => setPicture(frame, pendingRot.length ? pendingRot.shift() : picRot),
+      error: () => fallbackToJpeg(),
+    });
+    decoder.configure({ codec, description: avcc.slice(), optimizeForLatency: true });
+  } catch { fallbackToJpeg(); }
+}
+
+function onH264Frame(u8) {
+  const key = (u8[1] & 1) === 1, rot = u8[2] & 3;
+  send({ k: 'ack' });
+  if (!decoder || decoder.state !== 'configured') return;
+  pendingRot.push(rot);
+  try { decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: (chunkTs += 16667), data: u8.subarray(3) })); }
+  catch { pendingRot.pop(); }
+}
+
+function resetDecoder() {
+  if (decoder) { try { decoder.close(); } catch { } }
+  decoder = null;
+  pendingRot.length = 0;
+}
+
+function fallbackToJpeg() {
+  if (sessionStorage.getItem('noH264')) return;
+  sessionStorage.setItem('noH264', '1');
+  resetDecoder();
+  flashStatus('이 기기에서 H.264를 쓸 수 없어서 JPEG로 바꿨습니다');
+  if (ws) ws.close();   // onclose가 다시 연결한다
+}
+
+/** 새 화면(ImageBitmap 또는 VideoFrame)으로 바꾼다. rot = 화면을 반시계로 90°×rot 돌려서 보여준다. */
+function setPicture(pic, rot) {
+  if (bitmap) bitmap.close();
+  bitmap = pic;
+  picRot = rot;
+  render();
+  if (!statusTimer) setStatus('');
+}
+
+function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+function setStatus(t) { $('#status').textContent = t; }
+function flashStatus(t) {
+  setStatus(t);
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { statusTimer = 0; setStatus(''); }, 2500);
+}
+
+function render() {
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  if (!bitmap) return;
+  const pw = bitmap.displayWidth || bitmap.width, ph = bitmap.displayHeight || bitmap.height;
+  const shownW = picRot % 2 ? ph : pw, shownH = picRot % 2 ? pw : ph;
+  const s = Math.min(W / shownW, H / shownH);
+  const w = shownW * s, h = shownH * s, x = (W - w) / 2, y = (H - h) / 2;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.save();
+  ctx.translate(x + w / 2, y + h / 2);
+  ctx.rotate(-picRot * Math.PI / 2);
+  ctx.drawImage(bitmap, -pw * s / 2, -ph * s / 2, pw * s, ph * s);
+  ctx.restore();
+  drawRect = { x: x / dpr, y: y / dpr, w: w / dpr, h: h / dpr };
+
+  // 전체 화면일 때는 폰 방향을 안드로이드 화면 방향에 맞춘다
+  const aspect = shownW > shownH ? 1 : 2;
+  if (aspect !== lastAspect && document.fullscreenElement && screen.orientation && screen.orientation.lock) {
+    screen.orientation.lock(aspect === 1 ? 'landscape' : 'portrait').catch(() => {});
+  }
+  lastAspect = aspect;
+}
+window.addEventListener('resize', render);
+
+// ---------- 터치 (여러 손가락) ----------
+
+const slots = new Map();   // pointerId → 0~9
+function slotFor(pid) {
+  if (slots.has(pid)) return slots.get(pid);
+  const used = new Set(slots.values());
+  for (let i = 0; i < 10; i++) if (!used.has(i)) { slots.set(pid, i); return i; }
+  return -1;
+}
+function norm(e) {
+  if (!drawRect) return null;
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left - drawRect.x) / drawRect.w, y: (e.clientY - r.top - drawRect.y) / drawRect.h };
+}
+const clamp = v => Math.min(1, Math.max(0, v));
+
+cv.addEventListener('pointerdown', e => {
+  const p = norm(e);
+  if (!p || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return;
+  const slot = slotFor(e.pointerId);
+  if (slot < 0) return;
+  cv.setPointerCapture(e.pointerId);
+  send({ k: 't', i: slot, x: p.x, y: p.y, d: 1 });
+  e.preventDefault();
+});
+cv.addEventListener('pointermove', e => {
+  if (!slots.has(e.pointerId)) return;
+  const p = norm(e);
+  if (p) send({ k: 't', i: slots.get(e.pointerId), x: clamp(p.x), y: clamp(p.y), d: 1 });
+});
+function pointerEnd(e) {
+  if (!slots.has(e.pointerId)) return;
+  const p = norm(e) || { x: 0, y: 0 };
+  send({ k: 't', i: slots.get(e.pointerId), x: clamp(p.x), y: clamp(p.y), d: 0 });
+  slots.delete(e.pointerId);
+}
+cv.addEventListener('pointerup', pointerEnd);
+cv.addEventListener('pointercancel', pointerEnd);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- 아래 버튼 ----------
+
+document.querySelectorAll('#bar button').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.key) return send({ k: 'key', n: b.dataset.key });
+  switch (b.dataset.act) {
+    case 'list': closePlayer(); history.back(); break;
+    case 'text': {
+      const box = $('#textbox');
+      const show = box.style.display !== 'flex';
+      box.style.display = show ? 'flex' : 'none';
+      if (show) $('#textin').focus();
+      break;
+    }
+    case 'audio': toggleAudio(); break;
+    case 'full':
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else document.documentElement.requestFullscreen().then(() => { lastAspect = 0; render(); }).catch(() => {});
+      break;
+  }
+}));
+
+function sendText() {
+  const input = $('#textin');
+  // 빈 칸에서 보내기 = 엔터 (게임 채팅 보내기·검색 등)
+  if (!input.value) { send({ k: 'key', n: 'Enter' }); return; }
+  send({ k: 'text', s: input.value });
+  input.value = '';
+}
+$('#textsend').onclick = sendText;
+$('#textin').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendText(); } });
+
+// ---------- 소리 (48kHz 모노 16비트 PCM) ----------
+// 브라우저는 사용자가 버튼을 눌러야 소리를 낼 수 있어서, 🔇 버튼으로 켠다.
+
+const AUDIO_RATE = 48000;
+let audioOn = false, actx = null, playHead = 0;
+
+function toggleAudio() {
+  audioOn = !audioOn;
+  if (audioOn) {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: AUDIO_RATE });
+    actx.resume();
+    playHead = 0;
+  }
+  $('#audioBtn').textContent = audioOn ? '🔊' : '🔇';
+  send({ k: 'audio', on: audioOn });
+  flashStatus(audioOn ? '소리 켜짐' : '소리 꺼짐');
+}
+
+function onAudio(buf) {
+  if (!audioOn || !actx) return;
+  const pcm = new Int16Array(buf.slice(1));   // 첫 바이트는 메시지 종류
+  if (!pcm.length) return;
+  const f = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) f[i] = pcm[i] / 32768;
+  const ab = actx.createBuffer(1, f.length, AUDIO_RATE);
+  ab.copyToChannel(f, 0);
+  const src = actx.createBufferSource();
+  src.buffer = ab;
+  src.connect(actx.destination);
+  // 60ms 정도 버퍼를 두고 이어 붙인다. 너무 밀리거나(지연) 비면(끊김) 다시 맞춘다.
+  const now = actx.currentTime;
+  if (playHead < now + 0.02 || playHead > now + 0.35) playHead = now + 0.06;
+  src.start(playHead);
+  playHead += ab.duration;
+}
+
+// ---------- 시작 ----------
+
+loadList();
+setInterval(() => { if (!inPlayer()) loadList(); }, 4000);
+</script>
+</body>
+</html>

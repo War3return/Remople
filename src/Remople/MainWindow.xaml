@@ -1,0 +1,208 @@
+﻿<Window x:Class="Remople.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource AppWindow}"
+        Title="리모플" Width="480" SizeToContent="Height" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen">
+    <StackPanel Margin="24,20">
+        <!-- 헤더: 원격 켜기/끄기 -->
+        <DockPanel Margin="0,0,0,6">
+            <Button x:Name="ToggleButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" MinWidth="80"
+                    VerticalAlignment="Center" Click="Toggle_Click"/>
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <Image Source="/Assets/logo.png" Width="26" Height="26" Margin="0,0,10,0" VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="리모플" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="VersionText" FontSize="12" Foreground="{StaticResource SubText}"
+                               VerticalAlignment="Bottom" Margin="8,0,0,3"/>
+                </StackPanel>
+                <TextBlock x:Name="StatusText" FontSize="12" Foreground="{StaticResource SubText}" Margin="0,4,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- 새 버전을 받아 뒀을 때 -->
+        <Border x:Name="UpdateBar" Visibility="Collapsed" Background="#1D2A3C" CornerRadius="6" Padding="12,8" Margin="0,10,0,0">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="다시 시작해서 업데이트"
+                        VerticalAlignment="Center" Click="Update_Click"/>
+                <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#9CC8FF" FontSize="12"
+                           Margin="0,0,10,0"/>
+            </DockPanel>
+        </Border>
+
+        <!-- 폰으로 볼 수 있는 LD플레이어 인스턴스 -->
+        <TextBlock Text="LD플레이어" FontSize="12" Foreground="{StaticResource SubText}" Margin="0,16,0,4"/>
+        <ItemsControl x:Name="LdList">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel Margin="0,5">
+                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="2,6,12,0" VerticalAlignment="Top"
+                                 Fill="{Binding DotBrush}"/>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Name}" FontSize="14"/>
+                            <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{StaticResource SubText}"
+                                       TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock x:Name="NoLdText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SubText}" Visibility="Collapsed"/>
+
+        <!-- 폰으로 볼 수 있는 PC 프로그램 창 (PC 게임 등, 직접 고른 것) -->
+        <DockPanel Margin="0,16,0,4">
+            <Button x:Name="AddWindowButton" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="창 추가"
+                    FontSize="12" Padding="10,3" Click="AddWindow_Click"
+                    ToolTip="지금 PC에 떠 있는 프로그램 창 중에서 폰으로 볼 것을 고릅니다"/>
+            <TextBlock Text="PC 프로그램 창" FontSize="12" Foreground="{StaticResource SubText}" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Popup x:Name="WindowPopup" PlacementTarget="{Binding ElementName=AddWindowButton}" Placement="Bottom"
+               StaysOpen="False" AllowsTransparency="True" VerticalOffset="4">
+            <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6"
+                    Padding="6" Width="340" MaxHeight="340" TextElement.Foreground="{StaticResource Text}"
+                    TextElement.FontFamily="{StaticResource Ui}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock x:Name="WindowPopupEmpty" Text="고를 수 있는 창이 없습니다. 보려는 프로그램을 먼저 켜 주세요."
+                                   TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SubText}" Margin="8,6"/>
+                        <ItemsControl x:Name="WindowChoices">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource RowButton}" Tag="{Binding}" Click="WindowChoice_Click">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Process}" FontSize="11" Foreground="{StaticResource SubText}"/>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Popup>
+        <ItemsControl x:Name="WinList">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel Margin="0,5">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="빼기" VerticalAlignment="Center"
+                                Tag="{Binding Key}" Click="RemoveWindow_Click"
+                                ToolTip="이 창을 폰 목록에서 뺍니다. 프로그램은 그대로 둡니다"/>
+                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="2,6,12,0" VerticalAlignment="Top"
+                                 Fill="{Binding DotBrush}"/>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Name}" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{StaticResource SubText}"
+                                       TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock x:Name="NoWinText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SubText}"
+                   Text="PC에서 돌아가는 게임이나 프로그램 창도 폰으로 볼 수 있습니다. 그 프로그램을 켜 둔 채로 '창 추가'를 눌러 고르세요."/>
+
+        <!-- 관리자 권한: 관리자 권한으로 실행된 프로그램 창에는 이 앱도 관리자 권한이어야 터치가 들어간다 -->
+        <Border x:Name="AdminBar" Visibility="Collapsed" Background="#2A2420" CornerRadius="6" Padding="12,8" Margin="0,10,0,0">
+            <DockPanel>
+                <Button x:Name="AdminButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"
+                        VerticalAlignment="Center" Click="Admin_Click"/>
+                <TextBlock x:Name="AdminText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#FFC58A" FontSize="12"
+                           Margin="0,0,10,0"/>
+            </DockPanel>
+        </Border>
+
+        <StackPanel x:Name="OnPanel" Margin="0,16,0,0">
+            <!-- 앱 내장 테일스케일 -->
+            <Border Background="#1E2A44" CornerRadius="6" Padding="12,10">
+                <StackPanel>
+                    <DockPanel>
+                        <Button x:Name="TsLoginButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"
+                                Content="로그인" VerticalAlignment="Center" Click="TsLogin_Click"/>
+                        <StackPanel Margin="0,0,10,0">
+                            <TextBlock Text="테일스케일 (앱에 들어 있음)" FontSize="13" FontWeight="SemiBold" Foreground="#DCE6FA"/>
+                            <TextBlock x:Name="TsStatusText" FontSize="12" Foreground="#B9CCF5" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#B9CCF5" Margin="0,8,0,0"
+                               Text="폰에서 '리모플' 앱을 열고 같은 테일스케일 계정으로 로그인하면 이 PC가 목록에 나타납니다. 집 와이파이든 LTE든 어디서나 이어지고, 인터넷에는 공개되지 않습니다."/>
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="연결된 폰" FontSize="12" Foreground="{StaticResource SubText}" Margin="0,16,0,4"/>
+            <ItemsControl x:Name="PhoneList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel Margin="0,4">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="끊기"
+                                    Tag="{Binding Id}" Click="RemovePhone_Click"
+                                    ToolTip="이 폰의 접속 비밀번호를 지웁니다. 다시 쓰려면 폰에서 다시 연결하고 허용해야 합니다"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" FontSize="14"/>
+                                <TextBlock Text="{Binding Added, StringFormat='{}{0:yyyy-MM-dd} 연결'}" FontSize="11"
+                                           Foreground="{StaticResource SubText}"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock x:Name="NoPhoneText" Text="아직 없습니다. 폰 앱에서 이 PC를 누르면 여기서 허용할지 묻습니다."
+                       TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SubText}"/>
+
+            <!-- 폰 앱 받기: QR을 찍으면 깃허브 최신 릴리스의 APK를 폰이 바로 받는다. 연결된 폰이 없을 때는 처음부터 보인다 -->
+            <Border x:Name="ApkQrPanel" Background="{StaticResource Panel}" CornerRadius="6" Padding="12" Margin="0,12,0,0">
+                <DockPanel>
+                    <Border DockPanel.Dock="Left" Background="White" CornerRadius="6" Padding="6" VerticalAlignment="Top">
+                        <Image x:Name="ApkQrImage" Width="136" Height="136" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Border>
+                    <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="폰 앱 받기" FontSize="13" FontWeight="SemiBold"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SubText}" Margin="0,5,0,0"
+                                   Text="폰 카메라로 QR을 찍으면 앱 파일을 바로 받습니다. 다 받으면 눌러서 설치하세요."/>
+                        <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SubText}" Margin="0,6,0,0"
+                                   Text="처음 설치할 때 '출처를 알 수 없는 앱 설치'를 허용할지 물으면 허용해 주세요."/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                <Button x:Name="ApkQrButton" Style="{StaticResource GhostButton}" Click="ApkQr_Click"
+                        ToolTip="폰 카메라로 찍으면 폰 앱을 바로 받는 QR 코드를 보여 주거나 숨깁니다"/>
+                <Button Style="{StaticResource GhostButton}" Content="폰 앱 파일 저장" Click="SaveApk_Click"
+                        ToolTip="QR로 받기 어려울 때: 폰에 설치할 앱(APK)을 파일로 저장합니다. 카톡·메일 등으로 폰에 보내서 설치하세요"/>
+                <Button x:Name="TsLogoutButton" Style="{StaticResource GhostButton}" Content="테일스케일 로그아웃" Click="TsLogout_Click"
+                        ToolTip="이 PC를 테일넷에서 빼고 다른 계정으로 다시 로그인할 수 있게 합니다"/>
+            </StackPanel>
+
+            <!-- 예전 방식: 따로 설치한 Tailscale의 HTTPS 주소를 폰 브라우저로 연다 -->
+            <Expander Header="브라우저로 열기 (QR · 따로 설치한 Tailscale 필요)" Margin="0,16,0,0" Foreground="{StaticResource SubText}">
+                <StackPanel Margin="0,10,0,0">
+                    <Border x:Name="HttpsPanel" Visibility="Collapsed" Background="#1E2A44" CornerRadius="6" Padding="12,10" Margin="0,0,0,14">
+                        <DockPanel>
+                            <Button x:Name="HttpsButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="켜기"
+                                    VerticalAlignment="Center" Click="EnableHttps_Click"/>
+                            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#B9CCF5" Margin="0,0,10,0"
+                                       Text="PC에 설치한 Tailscale의 HTTPS를 켜면 폰 브라우저로도 열 수 있습니다. 다른 Tailscale 설정은 바꾸지 않습니다."/>
+                        </DockPanel>
+                    </Border>
+                    <TextBlock x:Name="NoAddressText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SubText}"
+                               Text="PC에 Tailscale 앱이 설치·실행돼 있어야 합니다."/>
+                    <ComboBox x:Name="AddressBox" DisplayMemberPath="Label" SelectionChanged="Address_Changed"/>
+                    <Border x:Name="QrBox" Background="White" CornerRadius="8" Padding="10" Margin="0,14,0,0" HorizontalAlignment="Center">
+                        <Image x:Name="QrImage" Width="200" Height="200" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                    </Border>
+                    <Border Background="#2A2420" CornerRadius="6" Padding="10,8" Margin="0,14,0,0">
+                        <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#FFC58A"
+                                   Text="QR 코드에는 접속 비밀번호가 들어 있습니다. 다른 사람에게 보여주지 마세요."/>
+                    </Border>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                        <Button Style="{StaticResource GhostButton}" Content="주소 복사" Click="Copy_Click"/>
+                        <Button Style="{StaticResource GhostButton}" Content="QR 비밀번호 새로 만들기" Click="NewToken_Click"
+                                ToolTip="QR로 연결한 브라우저는 모두 끊깁니다. 앱으로 짝지은 폰은 그대로입니다"/>
+                    </StackPanel>
+                </StackPanel>
+            </Expander>
+        </StackPanel>
+    </StackPanel>
+</Window>
