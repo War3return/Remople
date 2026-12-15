@@ -92,6 +92,9 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     private lateinit var stats: TextView
     private lateinit var pad: JoystickView      // 화면 위 조이스틱 (PC 프로그램 창에서 방향키로 들어간다)
     private var padAvailable = false            // 지금 보는 대상이 방향키를 받는지 (PC가 연결할 때 알려 준다)
+    private lateinit var padBar: TextView       // 조이스틱 조절 중 안내 (누르면 조절을 끝낸다)
+    private var padEditing = false              // 조이스틱 자리·크기 조절 중
+    private var padSizePx = 0f                  // 조절 중인 크기 (px, 소수점까지)
 
     // 화면 배치: body = [stage(안드로이드 화면)][bar(버튼 줄)]. 가로 화면은 버튼 줄이 오른쪽, 세로 화면은 아래.
     private lateinit var body: LinearLayout
@@ -172,9 +175,24 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         stage.addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // 조이스틱: 화면 위에 겹쳐 놓는다. 크기와 자리는 그림이 놓이는 곳에 맞춰 placePad()가 정한다
-        pad = JoystickView(this, onKey = { name, down -> sendHold(name, down) }, onDrag = { dx, dy, done -> movePad(dx, dy, done) })
+        pad = JoystickView(this,
+            onKey = { name, down -> sendHold(name, down) },
+            onDrag = { dx, dy, done -> movePad(dx, dy, done) },
+            onResize = { delta, done -> resizePad(delta, done) })
         pad.visibility = View.GONE
         stage.addView(pad, FrameLayout.LayoutParams(dp(130), dp(130)))
+
+        padBar = label("조이스틱을 끌어서 옮기고, 오른쪽 아래 점을 끌어 크기를 바꿉니다   ·   완료", 13f, Color.WHITE).apply {
+            background = rounded(Color.argb(235, 20, 21, 26), 16, Color.argb(170, 255, 255, 255))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            gravity = Gravity.CENTER
+            isClickable = true
+            setOnClickListener { endPadEdit() }
+            visibility = View.GONE
+        }
+        stage.addView(padBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(dp(12), dp(10), dp(12), 0)
+        })
 
         status = label("연결하는 중…", 14f).apply {
             background = rounded(Color.argb(200, 20, 21, 26), 18)
@@ -238,6 +256,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun onPhoneBack() {
         if (tools.visibility == View.VISIBLE) { closeTools(); return }
+        if (padEditing) { endPadEdit(); return }
         if (textBar.visibility == View.VISIBLE) { hideTextBar(); return }
         sendKey("GoBack")
     }
@@ -276,7 +295,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         return b
     }
 
-    /** 툴 패널: 위에 인스턴스 이름·연결 상태와 나가기, 아래에 기능 타일 격자(13개). */
+    /** 툴 패널: 위에 인스턴스 이름·연결 상태와 나가기, 아래에 기능 타일 격자(14개). */
     private fun buildTools(): LinearLayout {
         toolsTitle = label(instName, 16f, Color.WHITE, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         toolsSub = label("연결하는 중", 12f, C.sub)
@@ -338,6 +357,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         statsTile = tile(Icon.STATS, "") { toggleStats() }
         tile(Icon.HIDE, "메뉴 숨기기") { closeTools(); setBarHidden(true) }
         padTile = tile(Icon.JOYSTICK, "") { togglePad() }
+        tile(Icon.ADJUST, "조이스틱 조절") { startPadEdit() }
         updateTiles()
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -816,10 +836,12 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     private fun placePad() {
         val show = padAvailable && Server.padOn && !inPip && drawRect.width() > 0
         if (!show) {
+            if (padEditing) endPadEdit()
             if (pad.visibility == View.VISIBLE) { pad.releaseAll(); pad.visibility = View.GONE }
             return
         }
-        val size = (min(drawRect.width(), drawRect.height()) * 0.36f).toInt().coerceIn(dp(110), dp(200))
+        val size = (min(drawRect.width(), drawRect.height()) * Server.padSize).toInt().coerceIn(padMinPx(), padMaxPx())
+        padSizePx = size.toFloat()
         // 크기가 그대로면 다시 놓지 않는다 (배치를 다시 부르면 이 함수가 또 불린다)
         if (pad.layoutParams.width != size) pad.layoutParams = FrameLayout.LayoutParams(size, size)
         pad.translationX = (drawRect.left + Server.padX * drawRect.width() - size / 2f)
@@ -829,15 +851,35 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         pad.visibility = View.VISIBLE
     }
 
-    /** 조이스틱의 옮기기 점을 끄는 동안 따라 움직이고, 손을 떼면 그 자리를 기억한다. */
+    // 조이스틱 크기의 한계: 너무 작아 못 잡거나 화면을 다 덮지 않게
+    private fun padMinPx() = dp(72)
+    private fun padMaxPx() = min(stage.width, stage.height).coerceAtLeast(dp(72))
+
+    /** 조절 중: 조이스틱이 손가락을 따라 움직이고, 손을 떼면 그 자리를 기억한다. */
     private fun movePad(dx: Float, dy: Float, done: Boolean) {
-        val size = pad.width
+        val size = padSizePx.toInt()
         pad.translationX = (pad.translationX + dx).coerceIn(0f, (stage.width - size).coerceAtLeast(0).toFloat())
         pad.translationY = (pad.translationY + dy).coerceIn(0f, (stage.height - size).coerceAtLeast(0).toFloat())
-        if (done && drawRect.width() > 0 && drawRect.height() > 0) {
-            Server.padX = ((pad.translationX + size / 2f - drawRect.left) / drawRect.width()).coerceIn(0f, 1f)
-            Server.padY = ((pad.translationY + size / 2f - drawRect.top) / drawRect.height()).coerceIn(0f, 1f)
-        }
+        if (done) savePad()
+    }
+
+    /** 조절 중: 왼쪽 위는 그대로 두고 크기를 바꾼다. 손을 떼면 그 크기를 기억한다. */
+    private fun resizePad(delta: Float, done: Boolean) {
+        // 화면 밖으로 나가지 않는 데까지만 커진다
+        val room = min(stage.width - pad.translationX, stage.height - pad.translationY)
+        padSizePx = (padSizePx + delta).coerceIn(padMinPx().toFloat(), min(padMaxPx().toFloat(), room).coerceAtLeast(padMinPx().toFloat()))
+        val size = padSizePx.toInt()
+        if (pad.layoutParams.width != size) pad.layoutParams = FrameLayout.LayoutParams(size, size)
+        if (done) savePad()
+    }
+
+    /** 지금 조이스틱의 자리(가운데)와 크기를 보이는 화면에 대한 비율로 기억한다. */
+    private fun savePad() {
+        if (drawRect.width() <= 0 || drawRect.height() <= 0) return
+        val size = padSizePx
+        Server.padX = ((pad.translationX + size / 2f - drawRect.left) / drawRect.width()).coerceIn(0f, 1f)
+        Server.padY = ((pad.translationY + size / 2f - drawRect.top) / drawRect.height()).coerceIn(0f, 1f)
+        Server.padSize = (size / min(drawRect.width(), drawRect.height())).coerceIn(0.1f, 1f)
     }
 
     private fun togglePad() {
@@ -846,7 +888,27 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         updateTiles()
         placePad()
         closeTools()
-        flashStatus(if (Server.padOn) "조이스틱을 켰습니다 · 오른쪽 위 점을 끌면 자리를 옮길 수 있습니다" else "조이스틱을 껐습니다")
+        flashStatus(if (Server.padOn) "조이스틱을 켰습니다 · 툴의 '조이스틱 조절'로 자리와 크기를 바꿀 수 있습니다" else "조이스틱을 껐습니다")
+    }
+
+    /** 조이스틱 조절: 방향키는 보내지 않고, 끌어서 옮기고 모서리 점으로 크기를 바꾼다. 위쪽 안내를 누르면 끝난다. */
+    private fun startPadEdit() {
+        closeTools()
+        if (!padAvailable) { flashStatus("조이스틱은 PC 프로그램 창에서만 쓸 수 있습니다"); return }
+        if (!Server.padOn) { Server.padOn = true; updateTiles() }
+        placePad()
+        if (pad.visibility != View.VISIBLE) return
+        padEditing = true
+        pad.editing = true
+        padBar.visibility = View.VISIBLE
+    }
+
+    private fun endPadEdit() {
+        if (!padEditing) return
+        padEditing = false
+        pad.editing = false
+        padBar.visibility = View.GONE
+        savePad()
     }
 
     // ---------- 메뉴 동작 ----------

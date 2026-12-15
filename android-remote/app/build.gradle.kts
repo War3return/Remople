@@ -19,8 +19,8 @@ android {
         applicationId = "com.remople.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1"
+        versionCode = 4
+        versionName = "1.2"
         // 실제 폰(arm64) + 에뮬레이터(x86_64). 앱 내장 테일스케일이 CPU별 네이티브 코드라 필요하다
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

@@ -157,6 +157,11 @@ object Server {
         get() = prefs.getFloat("padY", 0.62f)
         set(v) = prefs.edit().putFloat("padY", v).apply()
 
+    /** 조이스틱 크기: 보이는 화면의 짧은 변을 1로 본 값. */
+    var padSize: Float
+        get() = prefs.getFloat("padSize", 0.36f)
+        set(v) = prefs.edit().putFloat("padSize", v).apply()
+
     /** 홈으로 나가면 작은 창(PiP)으로 계속 보여 줄지. */
     var autoPip: Boolean
         get() = prefs.getBoolean("autoPip", true)
