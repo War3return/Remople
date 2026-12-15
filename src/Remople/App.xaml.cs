@@ -37,6 +37,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        Log.Write($"리모플 {typeof(App).Assembly.GetName().Version?.ToString(3)} 시작 · 관리자 권한 {(Elevation.IsElevated ? "켜짐" : "꺼짐")}");
         Updater.Start();
 
         // 모든 창의 제목 표시줄을 어둡게 (Windows 11)

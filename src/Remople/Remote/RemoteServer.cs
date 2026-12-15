@@ -338,16 +338,24 @@ public static class RemoteServer
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, _kick.Token);
             Interlocked.Increment(ref SessionCount);
+            KeepAwake.Acquire();   // 폰이 붙어 있는 동안은 PC가 절전·잠금으로 넘어가지 않게
             StateChanged?.Invoke();
+            long began = Environment.TickCount64;
+            string reason = "끊김";
             try
             {
                 bool h264 = wantH264 && await H264Encoder.EncoderNameAsync() != null;
-                await new Session(ws, target, maxEdge, h264).RunAsync(linked.Token);
+                Log.Write($"연결 시작: {avd} · {(h264 ? "H.264" : "JPEG")} · 긴 변 {maxEdge}{(target as WindowTarget)?.Note}");
+                var session = new Session(ws, target, maxEdge, h264);
+                try { await session.RunAsync(linked.Token); }
+                finally { reason = session.EndReason; }
             }
             finally
             {
                 await target.DisposeAsync();
+                KeepAwake.Release();
                 Interlocked.Decrement(ref SessionCount);
+                Log.Write($"연결 끝: {avd} · {(Environment.TickCount64 - began) / 1000}초 · {reason}");
                 StateChanged?.Invoke();
             }
         });
@@ -391,6 +399,62 @@ public static class RemoteServer
         // 초당 최대 화면 수 (0 = 제한 없음). 폰의 절전 모드·작은 창(PiP)에서 낮춘다.
         volatile int _fpsCap;
         long _lastFrameTick;
+        // 터치·키는 전용 스레드가 차례대로 넣는다. 넣다가 막혀도(창을 앞으로 꺼내느라 기다릴 때 등)
+        // 폰의 '받았다' 신호와 연결 유지 신호가 같이 밀려서 화면이 멈추거나 연결이 끊기지 않는다.
+        readonly BlockingCollection<(long At, Action Run)> _input = new();
+        CancellationTokenSource? _stop;
+        string? _end;
+
+        /// <summary>연결이 왜 끝났는지 (기록용).</summary>
+        public string EndReason => _end ?? "끊김";
+
+        /// <summary>끝난 까닭을 적는다. 먼저 적힌 것이 남는다.</summary>
+        void End(string reason) => Interlocked.CompareExchange(ref _end, reason, null);
+
+        const int InputBacklogMax = 64, InputLateMs = 500, AckWaitMs = 3000;
+
+        /// <summary>
+        /// 터치·키 하나를 넣을 차례에 세운다. 밀려 있을 때 누름·이동(canDrop)은 버린다 — 다음 것이 곧 온다.
+        /// 떼는 것은 버리면 손가락이나 키가 눌린 채 남으므로 반드시 넣는다.
+        /// </summary>
+        void Enqueue(Action run, bool canDrop = false)
+        {
+            if (canDrop && _input.Count > InputBacklogMax) return;
+            try { _input.Add((Environment.TickCount64, run)); }
+            catch (InvalidOperationException) { /* 끝나는 중 */ }
+        }
+
+        void InputLoop()
+        {
+            try
+            {
+                foreach (var (at, run) in _input.GetConsumingEnumerable(_ct))
+                {
+                    long late = Environment.TickCount64 - at;
+                    if (late > InputLateMs) Log.Every("input-late", 10, $"터치·키 입력이 {late}ms 밀림");
+                    try { run(); }
+                    catch (Exception ex) { Log.Every("input-error", 10, $"입력을 넣다가 오류: {ex.GetType().Name}: {ex.Message}"); }
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        /// <summary>
+        /// 폰이 앞의 화면을 '받았다'고 할 때까지 기다린다. 한참 소식이 없으면 기다리지 않고 보낸다 —
+        /// 보낸 줄 알았던 화면이 실제로는 안 나갔으면 그 신호는 영영 오지 않고, 그대로 두면 폰 화면이 굳는다.
+        /// </summary>
+        async Task WaitWindowAsync()
+        {
+            if (await _window.WaitAsync(AckWaitMs, _ct)) return;
+            Log.Every("ack-wait", 30, $"폰의 '받았다' 신호가 {AckWaitMs / 1000}초 넘게 오지 않아 기다리지 않고 보냄");
+            RefillWindow();
+        }
+
+        /// <summary>앞서 보낼 수 있는 장 수를 처음으로 되돌린다.</summary>
+        void RefillWindow()
+        {
+            for (int i = 0; i < 3; i++) Signal(_window);
+        }
 
         /// <summary>프레임 제한이 있으면 다음 화면을 보낼 때까지 기다린다.</summary>
         async Task ThrottleAsync()
@@ -405,6 +469,7 @@ public static class RemoteServer
         public async Task RunAsync(CancellationToken outer)
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(outer);
+            _stop = cts;
             _ct = cts.Token;
             var encName = h264 ? await H264Encoder.EncoderNameAsync() : null;
             // pad: 방향키를 받는 대상(PC 프로그램 창)이면 폰이 조이스틱을 보여 준다
@@ -415,11 +480,16 @@ public static class RemoteServer
             target.ImeShownChanged += OnIme;
             if (target.ImeShown) _ = SendImeAsync(true);
 
+            var input = new Thread(InputLoop) { IsBackground = true, Name = "remote-input" };
+            input.Start();
             var producer = Task.Run(ProduceFramesAsync, _ct);
             var sender = Task.Run(async () =>
             {
                 try { await (h264 ? SendH264Async() : SendJpegAsync()); }
-                catch { }
+                catch (Exception ex)
+                {
+                    if (!_ct.IsCancellationRequested) End($"화면을 보내지 못함 ({ex.GetType().Name}: {ex.Message})");
+                }
                 finally { cts.Cancel(); }
             }, _ct);
 
@@ -429,17 +499,32 @@ public static class RemoteServer
                 while (ws.State == WebSocketState.Open && !_ct.IsCancellationRequested)
                 {
                     var text = await ReceiveTextAsync(ws, buffer, _ct);
-                    if (text == null) break;
-                    HandleMessage(text);
+                    if (text == null)
+                    {
+                        End("폰이 연결을 닫음");
+                        break;
+                    }
+                    try { HandleMessage(text); }
+                    catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+                    {
+                        // 메시지 하나가 이상해도 연결은 그대로 둔다
+                        Log.Every("bad-message", 30, $"알 수 없는 메시지를 버림 ({ex.GetType().Name})");
+                    }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                if (!_ct.IsCancellationRequested) End($"폰과의 연결이 끊김 ({ex.GetType().Name})");
+            }
             finally
             {
                 target.ImeShownChanged -= OnIme;
                 cts.Cancel();
                 _audioCts?.Cancel();
-                // 손가락이 닿은 채로 끊기면 안드로이드에 터치가 남으므로 모두 뗀다
+                // 넣던 입력이 끝나기를 잠깐 기다렸다가(막혀 있으면 두고 간다),
+                // 손가락이 닿은 채로 끊기면 터치가 남으므로 모두 뗀다
+                _input.CompleteAdding();
+                await Task.Run(() => input.Join(1000));
                 try { target.ReleaseTouches(); } catch { }
                 try { await Task.WhenAll(producer, sender); } catch { }
                 if (ws.State == WebSocketState.Open)
@@ -460,7 +545,15 @@ public static class RemoteServer
                     }
                 }
                 catch (OperationCanceledException) { return; }
-                catch { }
+                catch (Exception ex) { Log.Every("capture", 10, $"화면을 잡지 못함 ({ex.GetType().Name}: {ex.Message})"); }
+                // 창이 없어졌으면(게임을 껐거나 다시 켰을 때) 연결을 끝낸다. 폰이 곧 다시 붙으면서 새로 뜬 창을 찾는다.
+                // 붙잡고 있으면 폰에는 마지막 화면만 굳은 채 남고 눌러도 아무 일이 없다
+                if (target.Gone)
+                {
+                    End("대상 창이 닫힘");
+                    try { _stop?.Cancel(); } catch (ObjectDisposedException) { }
+                    return;
+                }
                 try { await Task.Delay(500, _ct); } catch { return; }
             }
         }
@@ -469,7 +562,7 @@ public static class RemoteServer
         {
             while (!_ct.IsCancellationRequested)
             {
-                await _window.WaitAsync(_ct);
+                await WaitWindowAsync();
                 await ThrottleAsync();
                 await _frameReady.WaitAsync(_ct);
                 var img = Interlocked.Exchange(ref _latest, null);
@@ -487,24 +580,38 @@ public static class RemoteServer
             Task? pump = null;
             var rotations = new ConcurrentQueue<int>();   // 넣은 순서대로 나온다 (B프레임 없음)
             int kbps = maxEdge <= 720 ? 2500 : maxEdge <= 1080 ? 5000 : 8000;
+            long restartsSince = 0;
+            int restarts = 0;
             try
             {
                 while (!_ct.IsCancellationRequested)
                 {
-                    await _window.WaitAsync(_ct);
+                    await WaitWindowAsync();
                     await ThrottleAsync();
                     await _frameReady.WaitAsync(_ct);
                     var img = Interlocked.Exchange(ref _latest, null);
                     if (img == null) { Signal(_window); continue; }
 
                     int w = img.Width, h = img.Height;
-                    if (enc == null || enc.Width != w || enc.Height != h || enc.Bgra != img.Bgra)
+                    // 압축기(ffmpeg)가 중간에 죽었으면 새로 띄운다. 그대로 두면 화면이 한 장도 안 나가서 폰 화면이 굳는다.
+                    // 띄워도 곧바로 또 죽으면 연결을 끝내서 폰이 처음부터 다시 붙게 한다
+                    bool died = enc != null && pump is { IsCompleted: true };
+                    if (died)
+                    {
+                        long now = Environment.TickCount64;
+                        if (now - restartsSince > 10_000) { restartsSince = now; restarts = 0; }
+                        if (++restarts > 3) throw new InvalidOperationException("영상 압축기가 계속 멈춤");
+                        Log.Write("영상 압축기가 멈춰서 다시 띄움");
+                    }
+                    if (enc == null || died || enc.Width != w || enc.Height != h || enc.Bgra != img.Bgra)
                     {
                         if (enc != null) await enc.DisposeAsync();
                         rotations.Clear();
                         enc = await H264Encoder.StartAsync(w, h, kbps, img.Bgra, maxEdge) ?? throw new InvalidOperationException("인코더 없음");
                         var current = enc;
                         pump = Task.Run(() => PumpAsync(current, rotations));
+                        // 앞의 압축기에 넣고 못 꺼낸 장은 폰에 가지 않아서 '받았다'도 오지 않는다. 앞서 보낼 수 있는 장 수를 되돌린다
+                        RefillWindow();
                     }
                     rotations.Enqueue(target.Rotation);
                     if (!enc.WriteFrame(img)) { rotations.TryDequeue(out _); Signal(_window); }
@@ -554,18 +661,28 @@ public static class RemoteServer
 
                 case "t": // 터치: i=손가락 번호, x/y=보이는 화면 기준 0~1, d=1 누름·이동 / 0 뗌
                 {
-                    target.Touch(root.GetProperty("i").GetInt32(), root.GetProperty("x").GetDouble(), root.GetProperty("y").GetDouble(),
-                        _sentRotation, root.GetProperty("d").GetInt32() == 1);
+                    int finger = root.GetProperty("i").GetInt32();
+                    double x = root.GetProperty("x").GetDouble(), y = root.GetProperty("y").GetDouble();
+                    bool down = root.GetProperty("d").GetInt32() == 1;
+                    int rotation = _sentRotation;
+                    Enqueue(() => target.Touch(finger, x, y, rotation, down), canDrop: down);
                     break;
                 }
 
                 case "key": // GoBack, GoHome, AppSwitch, AudioVolumeUp ...
-                    target.PressNamedKey(root.GetProperty("n").GetString() ?? "");
+                {
+                    string name = root.GetProperty("n").GetString() ?? "";
+                    Enqueue(() => target.PressNamedKey(name));
                     break;
+                }
 
                 case "hold": // 조이스틱: n=Left·Right·Up·Down, d=1 누름 / 0 뗌
-                    target.HoldKey(root.GetProperty("n").GetString() ?? "", root.GetProperty("d").GetInt32() == 1);
+                {
+                    string name = root.GetProperty("n").GetString() ?? "";
+                    bool down = root.GetProperty("d").GetInt32() == 1;
+                    Enqueue(() => target.HoldKey(name, down));
                     break;
+                }
 
                 case "text": // 폰 키보드로 쓴 글자 (한글 가능)
                 {

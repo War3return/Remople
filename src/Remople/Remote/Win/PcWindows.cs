@@ -88,6 +88,17 @@ static class PcWindows
         return list;
     }
 
+    /// <summary>기록에 적을 창 설명: 프로그램 이름 [창 종류] (관리자 권한이면 표시). 창 제목은 적지 않는다.</summary>
+    public static string Describe(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return "없음";
+        GetWindowThreadProcessId(h, out uint pid);
+        string name;
+        try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; }
+        catch { name = "?"; }
+        return $"{name} [{Text(h, GetClassName)}]{(Elevation.IsProcessElevated((int)pid) ? " (관리자 권한)" : "")}";
+    }
+
     static string Text(IntPtr h, TextProc read)
     {
         var sb = new StringBuilder(256);

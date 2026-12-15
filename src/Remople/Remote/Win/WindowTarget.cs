@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Remople.Core;
 using Remople.Remote.Ld;
 
 namespace Remople.Remote.Win;
@@ -23,6 +24,7 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -62,6 +64,12 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
     // 터치 방식: 폰 손가락 번호 → 터치 주입 자리 번호
     readonly Dictionary<int, int> _contacts = [];
     bool _useTouch = true;
+    // 누르기를 받아 주지 않은 손가락 (그 자리를 다른 창이 덮고 있었다 등). 뗄 때까지 그 손가락은 버린다.
+    // 기억해 두지 않으면 손가락이 움직일 때마다 새로 누르는 것으로 보고 창을 앞으로 꺼내려다 입력이 밀린다
+    readonly HashSet<int> _rejected = [];
+    // 창을 앞으로 꺼내지 못한 때. 그 뒤 잠깐은 다시 해 보지 않는다 (해 볼 때마다 0.4초씩 걸린다)
+    long _frontFailedAt = -FrontRetryMs;
+    const int FrontRetryMs = 1500;
     // 조이스틱으로 누르고 있는 방향키
     readonly HashSet<string> _held = [];
     // 마우스 방식(터치를 못 넣는 PC)
@@ -80,6 +88,7 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
         // 창 캡처는 화면이 바뀔 때만 온다. 게임과 달리 가만히 있는 프로그램은 첫 장 뒤로 아무것도 안 와서
         // 영상 압축기가 한 장도 내보내지 못하므로(폰이 검은 화면), 조용한 동안에는 마지막 장을 가끔 다시 보낸다.
         RemoteFrame? last = null;
+        long freshAt = Environment.TickCount64;
         while (true)
         {
             RemoteFrame? fresh = null;
@@ -91,18 +100,37 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
                 catch (System.Threading.Channels.ChannelClosedException) { closed = true; }
             }
-            if (closed) yield break;   // 창이 닫혔다
+            if (closed || !IsWindow(win.Hwnd)) yield break;   // 창이 닫혔다
+            if (fresh != null) freshAt = Environment.TickCount64;
+            // 움직이는 게임인데 새 화면이 한참 오지 않으면 무엇 때문인지 나중에 볼 수 있게 적어 둔다
+            else if (Environment.TickCount64 - freshAt > StaleLogMs)
+                Log.Every("stale", 60, $"새 화면이 {(Environment.TickCount64 - freshAt) / 1000}초째 오지 않음 · 창 최소화 {(IsIconic(win.Hwnd) ? "됨" : "안 됨")}");
             last = fresh ?? last;
             if (last != null) yield return last;
         }
     }
 
-    const int IdleRepeatMs = 400;
+    const int IdleRepeatMs = 400, StaleLogMs = 10_000;
+
+    public bool Gone => !IsWindow(win.Hwnd);
+
+    /// <summary>기록에 덧붙일 말: 이 창에 입력이 들어갈 수 있는 상태인지.</summary>
+    public string Note =>
+        win.InputBlocked ? " · 관리자 권한 프로그램인데 리모플은 일반 권한이라 입력이 막힘"
+        : win.Elevated ? " · 관리자 권한 프로그램"
+        : "";
 
     public void Touch(int finger, double u, double v, int rotation, bool down)
     {
         lock (_gate)
         {
+            // 누르기를 받아 주지 않은 손가락은 뗄 때까지 버린다
+            if (_rejected.Contains(finger))
+            {
+                if (!down) _rejected.Remove(finger);
+                return;
+            }
+
             // 마우스로 누르고 있는 중이 아니면 터치로 넣는다 (손가락 여러 개). 터치를 못 넣는 PC에서만 아래 마우스 방식으로 간다
             if (_useTouch && _finger == -1 && TouchByInjection(finger, u, v, down)) return;
 
@@ -118,21 +146,39 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
                 return;
             }
 
-            if (ScreenPoint(u, v) is not { } pt) return;
             if (_finger != -1)
             {
-                _last = pt;
-                Mouse(pt, MouseMove);
+                if (ScreenPoint(u, v) is not { } to) return;
+                _last = to;
+                Mouse(to, MouseMove);
                 return;
             }
-            // 누르기 시작: 창을 앞으로 꺼내 보고(못 꺼내도 보이기만 하면 된다), 그 자리에 정말 이 창이 있을 때만 누른다
-            BringToFront();
-            if (GetAncestor(WindowFromPoint(pt), GaRoot) != win.Hwnd) return;
+            // 누르기 시작
+            if (PressPoint(u, v, true) is not { } pt)
+            {
+                _rejected.Add(finger);
+                return;
+            }
             _finger = finger;
             _last = pt;
             Mouse(pt, MouseMove);
             Mouse(pt, MouseLeftDown);
         }
+    }
+
+    /// <summary>
+    /// 새로 누를 자리. 창이 최소화돼 있으면 먼저 되살리고, 첫 손가락이면 창을 앞으로 꺼내 본다.
+    /// 못 꺼내도 그 자리에 이 창이 보이면 입력은 들어가므로, "그 자리에 정말 이 창이 있는가"만 확인한다.
+    /// 다른 창이 덮고 있으면 엉뚱한 창을 누르지 않게 null을 돌려준다.
+    /// </summary>
+    POINT? PressPoint(double u, double v, bool first)
+    {
+        if (first || IsIconic(win.Hwnd)) BringToFront();
+        if (ScreenPoint(u, v) is not { } at) return null;
+        var there = GetAncestor(WindowFromPoint(at), GaRoot);
+        if (there == win.Hwnd) return at;
+        Log.Every("covered", 10, $"누른 자리를 다른 창이 덮고 있어 누르지 않음: {PcWindows.Describe(there)}");
+        return null;
     }
 
     /// <summary>
@@ -152,19 +198,27 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
             return true;
         }
         if (!down) return true;   // 누른 적 없는 손가락을 뗐다
-        if (ScreenPoint(u, v) is not { } at) return true;
-        // 첫 손가락이면 창을 앞으로 꺼내 본다. 못 꺼내도 그 자리에 이 창이 보이면 터치는 들어가므로,
-        // 손가락마다 "그 자리에 정말 이 창이 있는가"만 확인한다 (다른 창이 덮고 있으면 엉뚱한 창을 누르지 않게 버린다)
-        if (_contacts.Count == 0) BringToFront();
-        if (GetAncestor(WindowFromPoint(at), GaRoot) != win.Hwnd) return true;
+        if (PressPoint(u, v, _contacts.Count == 0) is not { } at)
+        {
+            _rejected.Add(finger);
+            return true;
+        }
         int got = TouchInjector.Press(at.X, at.Y);
         if (got >= 0)
         {
             _contacts[finger] = got;
             return true;
         }
-        if (_contacts.Count > 0) return true;   // 다른 손가락은 들어가 있다: 이 손가락만 버린다
+        Log.Every("inject", 10, $"터치를 넣지 못함 (윈도우 오류 {TouchInjector.LastError}) · 맨 앞 창: {PcWindows.Describe(GetForegroundWindow())}");
+        // 다른 손가락이 들어가 있거나 이 PC에서 터치가 들어간 적이 있으면 잠깐의 실패다 (잠금 화면 등): 이 손가락만 버린다.
+        // 한 번 실패했다고 마우스 방식으로 내려가면 그 연결이 끝날 때까지 한 손가락만 되고 PC 커서가 움직인다
+        if (_contacts.Count > 0 || TouchInjector.EverWorked)
+        {
+            _rejected.Add(finger);
+            return true;
+        }
         _useTouch = false;
+        Log.Write("이 PC는 터치 입력을 받지 않아 마우스 방식으로 넣음");
         return false;
     }
 
@@ -172,6 +226,7 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
     {
         lock (_gate)
         {
+            _rejected.Clear();
             foreach (int slot in _contacts.Values) TouchInjector.Release(slot);
             _contacts.Clear();
             foreach (string name in _held) Send(Key(HoldKeys[name].Vk, HoldKeys[name].Scan, KeyExtended | KeyUp));
@@ -297,7 +352,17 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
         var h = win.Hwnd;
         if (IsIconic(h)) ShowWindow(h, SwRestore);
         if (GetForegroundWindow() == h) return true;
+        // 방금 못 꺼냈으면 잠깐은 다시 해 보지 않는다. 잠금 화면이나 관리자 권한 창이 앞에 있으면 몇 번을 해도 안 되는데,
+        // 해 볼 때마다 0.4초씩 걸려서 누를 때마다 입력이 밀린다
+        if (Environment.TickCount64 - _frontFailedAt < FrontRetryMs) return false;
+        if (TryBringToFront(h)) return true;
+        _frontFailedAt = Environment.TickCount64;
+        Log.Every("front", 10, $"게임 창을 앞으로 꺼내지 못함 · 맨 앞 창: {PcWindows.Describe(GetForegroundWindow())}");
+        return false;
+    }
 
+    bool TryBringToFront(IntPtr h)
+    {
         // 1) 지금 앞에 있는 창의 입력 스레드에 잠깐 붙어서 꺼낸다. 붙으려면 이 스레드에도 메시지 대기열이 있어야 한다
         PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
         var front = GetForegroundWindow();

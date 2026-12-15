@@ -16,9 +16,13 @@ sealed class LdTarget(LdInstance ld) : IRemoteTarget
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
     const int SwShowNoActivate = 4;
+
+    /// <summary>LD플레이어를 껐거나 다시 켜서 이 창이 없어졌다.</summary>
+    public bool Gone => !IsWindow(ld.TopWindow) || !IsWindow(ld.RenderWindow);
 
     const uint WmMouseMove = 0x0200, WmLButtonDown = 0x0201, WmLButtonUp = 0x0202;
     static readonly IntPtr MkLButton = new(1);

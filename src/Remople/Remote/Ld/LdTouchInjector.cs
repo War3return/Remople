@@ -120,14 +120,26 @@ sealed class LdTouchInjector : IAsyncDisposable
         var bytes = Encoding.ASCII.GetBytes(line);
         lock (_lock)
         {
+            if (_dead) return;
             try
             {
-                _stdin.Write(bytes);
-                _stdin.Flush();
+                // 안드로이드 쪽이 받지 않으면(adb가 멈췄을 때) 쓰기가 끝나지 않아서 그 뒤의 터치가 모두 막힌다.
+                // 오래 걸리면 이 통로를 버린다 — 보는 동안이면 곧 새로 열리고, 그때까지는 마우스 방식으로 들어간다
+                var write = Task.Run(() =>
+                {
+                    _stdin.Write(bytes);
+                    _stdin.Flush();
+                });
+                if (write.Wait(WriteTimeoutMs)) return;
+                _dead = true;
+                Log.Write("LD플레이어 여러 손가락 통로(adb)가 응답하지 않아 닫음");
+                try { _proc.Kill(true); } catch { }
             }
             catch { _dead = true; }
         }
     }
+
+    const int WriteTimeoutMs = 1000;
 
     public async ValueTask DisposeAsync()
     {

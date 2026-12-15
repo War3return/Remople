@@ -15,6 +15,12 @@ sealed record RemoteFrame(int Width, int Height, bool Bgra, ReadOnlyMemory<byte>
 /// </summary>
 interface IRemoteTarget : IAsyncDisposable
 {
+    /// <summary>
+    /// 대상 창이 없어졌는지 (게임을 껐거나 다시 켜서 창이 새로 떴을 때). true면 연결을 끝낸다 —
+    /// 폰이 다시 붙으면서 새로 뜬 창을 찾는다. 그대로 두면 폰에는 마지막 화면만 굳은 채 남는다.
+    /// </summary>
+    bool Gone => false;
+
     /// <summary>화면이 반시계로 몇 번(90°×N) 돌아가 있는지. 폰이 그만큼 돌려서 보여 준다.</summary>
     int Rotation { get; }
 
