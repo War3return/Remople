@@ -407,7 +407,8 @@ public static class RemoteServer
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(outer);
             _ct = cts.Token;
             var encName = h264 ? await H264Encoder.EncoderNameAsync() : null;
-            await SendTextAsync(JsonSerializer.Serialize(new { k = "codec", v = h264 ? "h264" : "jpeg", enc = encName }));
+            // pad: 방향키를 받는 대상(PC 프로그램 창)이면 폰이 조이스틱을 보여 준다
+            await SendTextAsync(JsonSerializer.Serialize(new { k = "codec", v = h264 ? "h264" : "jpeg", enc = encName, pad = target.HasKeys }));
 
             // 안드로이드 글자 칸이 열리고 닫힐 때 폰에 알려서 폰 키보드를 띄우고 닫게 한다
             void OnIme(bool on) => _ = SendImeAsync(on);
@@ -560,6 +561,10 @@ public static class RemoteServer
 
                 case "key": // GoBack, GoHome, AppSwitch, AudioVolumeUp ...
                     target.PressNamedKey(root.GetProperty("n").GetString() ?? "");
+                    break;
+
+                case "hold": // 조이스틱: n=Left·Right·Up·Down, d=1 누름 / 0 뗌
+                    target.HoldKey(root.GetProperty("n").GetString() ?? "", root.GetProperty("d").GetInt32() == 1);
                     break;
 
                 case "text": // 폰 키보드로 쓴 글자 (한글 가능)

@@ -12,7 +12,7 @@ import android.view.View
 enum class Icon {
     GRID, BACK, HOME, RECENT, KEYBOARD_DOWN, WIFI,
     CAMERA, UPLOAD, VOL_UP, VOL_DOWN, KEYBOARD, SWAP, PIP,
-    SOUND_ON, SOUND_OFF, QUALITY, BATTERY, STATS, HIDE, EXIT,
+    SOUND_ON, SOUND_OFF, QUALITY, BATTERY, STATS, HIDE, EXIT, JOYSTICK,
 }
 
 class IconView(context: Context, icon: Icon, color: Int) : View(context) {
@@ -132,6 +132,10 @@ class IconView(context: Context, icon: Icon, color: Int) : View(context) {
             Icon.EXIT -> {
                 line(c, 10.5f, 4f, 5f, 4f, 5f, 20f, 10.5f, 20f)
                 line(c, 10f, 12f, 20.5f, 12f); line(c, 17f, 8.5f, 20.5f, 12f, 17f, 15.5f)
+            }
+            Icon.JOYSTICK -> {
+                c.drawCircle(12f, 12f, 8.8f, stroke)
+                c.drawCircle(12f, 12f, 3.2f, fill)
             }
         }
     }

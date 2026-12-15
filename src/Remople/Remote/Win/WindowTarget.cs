@@ -13,6 +13,7 @@ namespace Remople.Remote.Win;
 ///       누를 자리에 다른 창이 있으면(앞으로 못 꺼냈으면) 엉뚱한 창을 누르지 않게 아예 누르지 않는다.
 ///       터치 입력을 못 넣는 PC에서는 진짜 마우스로 넣는다 — 한 손가락 = 왼쪽 버튼, PC 마우스 커서가 그 자리로 움직인다.
 ///       관리자 권한으로 실행된 프로그램이면 이 앱도 관리자 권한이어야 입력이 들어간다 (<see cref="PcWindow.InputBlocked"/>).
+/// 조이스틱: 폰 화면 위 조이스틱의 방향을 방향키로 넣는다 (<see cref="HoldKey"/>).
 /// 버튼: '뒤로'만 Esc 키로 보낸다. 글자: 폰 키보드로 쓴 글자를 키 입력으로 넣는다. 소리는 보내지 못한다.
 /// </summary>
 sealed class WindowTarget(PcWindow win) : IRemoteTarget
@@ -49,13 +50,20 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
     const int SmXVirtualScreen = 76, SmYVirtualScreen = 77, SmCxVirtualScreen = 78, SmCyVirtualScreen = 79;
     const uint InputMouse = 0, InputKeyboard = 1;
     const uint MouseMove = 0x0001, MouseLeftDown = 0x0002, MouseLeftUp = 0x0004, MouseVirtualDesk = 0x4000, MouseAbsolute = 0x8000;
-    const uint KeyUp = 0x0002, KeyUnicode = 0x0004;
+    const uint KeyExtended = 0x0001, KeyUp = 0x0002, KeyUnicode = 0x0004;
     const ushort VkEscape = 0x1B, VkReturn = 0x0D, VkMenu = 0x12;
+    // 조이스틱 방향 → 방향키 (가상 키, 스캔 코드). 숫자판의 화살표와 구별되게 확장 키로 보낸다
+    static readonly Dictionary<string, (ushort Vk, ushort Scan)> HoldKeys = new()
+    {
+        ["Left"] = (0x25, 0x4B), ["Up"] = (0x26, 0x48), ["Right"] = (0x27, 0x4D), ["Down"] = (0x28, 0x50),
+    };
 
     readonly object _gate = new();
     // 터치 방식: 폰 손가락 번호 → 터치 주입 자리 번호
     readonly Dictionary<int, int> _contacts = [];
     bool _useTouch = true;
+    // 조이스틱으로 누르고 있는 방향키
+    readonly HashSet<string> _held = [];
     // 마우스 방식(터치를 못 넣는 PC)
     int _finger = -1;   // 지금 왼쪽 버튼을 누르고 있는 폰 손가락 번호 (-1 = 없음)
     POINT _last;
@@ -166,9 +174,34 @@ sealed class WindowTarget(PcWindow win) : IRemoteTarget
         {
             foreach (int slot in _contacts.Values) TouchInjector.Release(slot);
             _contacts.Clear();
+            foreach (string name in _held) Send(Key(HoldKeys[name].Vk, HoldKeys[name].Scan, KeyExtended | KeyUp));
+            _held.Clear();
             if (_finger == -1) return;
             Mouse(_last, MouseLeftUp);
             _finger = -1;
+        }
+    }
+
+    public bool HasKeys => true;
+
+    /// <summary>
+    /// 폰 조이스틱의 방향을 방향키로 넣는다 (PC 게임은 이동을 키보드로 받는다). 누른 채로 두었다가 폰이 떼라고 하면 뗀다.
+    /// 키보드 입력은 맨 앞 창으로 가므로, 이 창을 앞으로 꺼내지 못했으면 다른 프로그램에 들어가지 않게 누르지 않는다.
+    /// </summary>
+    public void HoldKey(string name, bool down)
+    {
+        if (!HoldKeys.TryGetValue(name, out var key)) return;
+        lock (_gate)
+        {
+            if (!down)
+            {
+                // 뗄 때는 창이 어떻게 됐든 반드시 뗀다 (키가 눌린 채 남지 않게)
+                if (_held.Remove(name)) Send(Key(key.Vk, key.Scan, KeyExtended | KeyUp));
+                return;
+            }
+            if (_held.Contains(name) || !BringToFront()) return;
+            Send(Key(key.Vk, key.Scan, KeyExtended));
+            _held.Add(name);
         }
     }
 

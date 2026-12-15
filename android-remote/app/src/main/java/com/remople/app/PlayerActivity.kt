@@ -61,8 +61,8 @@ import kotlin.math.min
  * 인스턴스 하나를 전체 화면으로 보여 주고 터치·키를 보낸다.
  *
  * 서버 → 폰 바이너리: [1]=JPEG, [2][플래그][회전]=H.264 프레임, [3]=소리 PCM, [4]=H.264 설정(avcC)
- * 서버 → 폰 JSON: codec / ime(안드로이드 글자 칸이 열림·닫힘 → 폰 키보드 입력 줄을 띄우고 닫는다) / pong
- * 폰 → 서버 JSON: ack / t(터치) / key / text / audio / fps(초당 최대 화면 수) / ping(지연 측정)
+ * 서버 → 폰 JSON: codec(pad=true면 조이스틱을 쓸 수 있는 대상) / ime(안드로이드 글자 칸이 열림·닫힘 → 폰 키보드 입력 줄을 띄우고 닫는다) / pong
+ * 폰 → 서버 JSON: ack / t(터치) / key / hold(조이스틱 방향키 누름·뗌) / text / audio / fps(초당 최대 화면 수) / ping(지연 측정)
  * 화면 캡처·파일 보내기는 웹소켓이 아니라 HTTP(/api/instances/{avd}/screenshot, /upload)로 한다.
  * H.264 화면은 안드로이드 프레임버퍼 방향 그대로 오고, 회전값만큼 반시계로 돌려서 보여 준다.
  */
@@ -90,6 +90,8 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     private lateinit var textBar: View
     private lateinit var textIn: EditText
     private lateinit var stats: TextView
+    private lateinit var pad: JoystickView      // 화면 위 조이스틱 (PC 프로그램 창에서 방향키로 들어간다)
+    private var padAvailable = false            // 지금 보는 대상이 방향키를 받는지 (PC가 연결할 때 알려 준다)
 
     // 화면 배치: body = [stage(안드로이드 화면)][bar(버튼 줄)]. 가로 화면은 버튼 줄이 오른쪽, 세로 화면은 아래.
     private lateinit var body: LinearLayout
@@ -114,6 +116,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     private lateinit var qualityTile: Tile
     private lateinit var powerTile: Tile
     private lateinit var statsTile: Tile
+    private lateinit var padTile: Tile
     private var instName = ""
 
     private val io = Executors.newCachedThreadPool()
@@ -167,6 +170,11 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyLayout() }
         }
         stage.addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // 조이스틱: 화면 위에 겹쳐 놓는다. 크기와 자리는 그림이 놓이는 곳에 맞춰 placePad()가 정한다
+        pad = JoystickView(this, onKey = { name, down -> sendHold(name, down) }, onDrag = { dx, dy, done -> movePad(dx, dy, done) })
+        pad.visibility = View.GONE
+        stage.addView(pad, FrameLayout.LayoutParams(dp(130), dp(130)))
 
         status = label("연결하는 중…", 14f).apply {
             background = rounded(Color.argb(200, 20, 21, 26), 18)
@@ -268,7 +276,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         return b
     }
 
-    /** 툴 패널: 위에 인스턴스 이름·연결 상태와 나가기, 아래에 기능 타일 격자(12개). */
+    /** 툴 패널: 위에 인스턴스 이름·연결 상태와 나가기, 아래에 기능 타일 격자(13개). */
     private fun buildTools(): LinearLayout {
         toolsTitle = label(instName, 16f, Color.WHITE, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         toolsSub = label("연결하는 중", 12f, C.sub)
@@ -329,6 +337,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         powerTile = tile(Icon.BATTERY, "") { togglePowerSave() }
         statsTile = tile(Icon.STATS, "") { toggleStats() }
         tile(Icon.HIDE, "메뉴 숨기기") { closeTools(); setBarHidden(true) }
+        padTile = tile(Icon.JOYSTICK, "") { togglePad() }
         updateTiles()
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -364,6 +373,8 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         powerTile.icon.color = if (Server.powerSave) C.ok else Color.WHITE
         statsTile.label.text = if (Server.showStats) "상태 숨기기" else "연결 상태"
         statsTile.icon.color = if (Server.showStats) C.accent else Color.WHITE
+        padTile.label.text = if (Server.padOn) "조이스틱 끄기" else "조이스틱 켜기"
+        padTile.icon.color = if (Server.padOn && padAvailable) C.accent else Color.WHITE
     }
 
     /** 화면 방향에 맞춰 버튼 줄·툴 패널·손잡이 위치를 정한다. */
@@ -491,6 +502,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
             handle.visibility = if (barHidden) View.VISIBLE else View.GONE
             hideSystemBars()
         }
+        placePad()
         applyFpsCap()
     }
 
@@ -557,6 +569,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
             audio?.release(); audio = null
         }
         for (i in slots.indices) slots[i] = -1
+        if (::pad.isInitialized) pad.reset()   // PC가 끊길 때 키를 뗀다
     }
 
     private val reconnectRunnable = Runnable { connect() }
@@ -596,7 +609,13 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
             val h264 = msg.optString("v") == "h264"
             codecName = if (h264) "H.264" else "JPEG"
             val hint = if (h264) "H.264로 연결됨" + (if (msg.optString("enc") == "h264_nvenc") " (GPU 인코딩)" else "") else "JPEG로 연결됨"
-            main.post { if (current()) flashStatus(hint) }
+            val padNow = msg.optBoolean("pad", false)
+            main.post {
+                if (!current()) return@post
+                padAvailable = padNow
+                placePad()
+                flashStatus(hint)
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -712,6 +731,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
             m.postTranslate(vw / 2, vh / 2)
             tv.setTransform(m)
         }
+        placePad()
 
         if (inPip) {
             // 작은 창은 방향을 못 바꾸므로, 세로·가로가 바뀌면 창 비율만 맞춘다
@@ -783,6 +803,50 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun sendKey(name: String) {
         ws?.send(JSONObject().put("k", "key").put("n", name).toString())
+    }
+
+    // ---------- 조이스틱 ----------
+
+    /** 조이스틱 방향키를 누르거나 뗀다. name: Left, Right, Up, Down. */
+    private fun sendHold(name: String, down: Boolean) {
+        ws?.send("{\"k\":\"hold\",\"n\":\"$name\",\"d\":${if (down) 1 else 0}}")
+    }
+
+    /** 조이스틱을 보이거나 숨기고, 그림이 놓인 곳에 맞춰 크기와 자리를 정한다. */
+    private fun placePad() {
+        val show = padAvailable && Server.padOn && !inPip && drawRect.width() > 0
+        if (!show) {
+            if (pad.visibility == View.VISIBLE) { pad.releaseAll(); pad.visibility = View.GONE }
+            return
+        }
+        val size = (min(drawRect.width(), drawRect.height()) * 0.36f).toInt().coerceIn(dp(110), dp(200))
+        // 크기가 그대로면 다시 놓지 않는다 (배치를 다시 부르면 이 함수가 또 불린다)
+        if (pad.layoutParams.width != size) pad.layoutParams = FrameLayout.LayoutParams(size, size)
+        pad.translationX = (drawRect.left + Server.padX * drawRect.width() - size / 2f)
+            .coerceIn(0f, (stage.width - size).coerceAtLeast(0).toFloat())
+        pad.translationY = (drawRect.top + Server.padY * drawRect.height() - size / 2f)
+            .coerceIn(0f, (stage.height - size).coerceAtLeast(0).toFloat())
+        pad.visibility = View.VISIBLE
+    }
+
+    /** 조이스틱의 옮기기 점을 끄는 동안 따라 움직이고, 손을 떼면 그 자리를 기억한다. */
+    private fun movePad(dx: Float, dy: Float, done: Boolean) {
+        val size = pad.width
+        pad.translationX = (pad.translationX + dx).coerceIn(0f, (stage.width - size).coerceAtLeast(0).toFloat())
+        pad.translationY = (pad.translationY + dy).coerceIn(0f, (stage.height - size).coerceAtLeast(0).toFloat())
+        if (done && drawRect.width() > 0 && drawRect.height() > 0) {
+            Server.padX = ((pad.translationX + size / 2f - drawRect.left) / drawRect.width()).coerceIn(0f, 1f)
+            Server.padY = ((pad.translationY + size / 2f - drawRect.top) / drawRect.height()).coerceIn(0f, 1f)
+        }
+    }
+
+    private fun togglePad() {
+        if (!padAvailable) { flashStatus("조이스틱은 PC 프로그램 창에서만 쓸 수 있습니다"); return }
+        Server.padOn = !Server.padOn
+        updateTiles()
+        placePad()
+        closeTools()
+        flashStatus(if (Server.padOn) "조이스틱을 켰습니다 · 오른쪽 위 점을 끌면 자리를 옮길 수 있습니다" else "조이스틱을 껐습니다")
     }
 
     // ---------- 메뉴 동작 ----------

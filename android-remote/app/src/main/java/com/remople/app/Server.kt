@@ -144,6 +144,19 @@ object Server {
         get() = prefs.getBoolean("stats", false)
         set(v) = prefs.edit().putBoolean("stats", v).apply()
 
+    /** PC 프로그램 창에서 화면 위 조이스틱(방향키)을 보여 줄지. */
+    var padOn: Boolean
+        get() = prefs.getBoolean("pad", true)
+        set(v) = prefs.edit().putBoolean("pad", v).apply()
+
+    /** 조이스틱 가운데의 자리: 보이는 화면의 가로·세로를 0~1로 본 값. */
+    var padX: Float
+        get() = prefs.getFloat("padX", 0.13f)
+        set(v) = prefs.edit().putFloat("padX", v).apply()
+    var padY: Float
+        get() = prefs.getFloat("padY", 0.62f)
+        set(v) = prefs.edit().putFloat("padY", v).apply()
+
     /** 홈으로 나가면 작은 창(PiP)으로 계속 보여 줄지. */
     var autoPip: Boolean
         get() = prefs.getBoolean("autoPip", true)
