@@ -14,11 +14,12 @@
         <item name="android:windowLayoutInDisplayCutoutMode">always</item>
     </style>
 
-    <color name="bg">#16171B</color>
-    <color name="panel">#1E1F25</color>
-    <color name="line">#2C2E36</color>
-    <color name="text">#ECEDF2</color>
-    <color name="sub">#8E909C</color>
-    <color name="accent">#4F8CFF</color>
-    <color name="ok">#3DD68C</color>
+    <!-- 로고에서 가져온 색. Ui.kt의 C와 같아야 한다 -->
+    <color name="bg">#050A12</color>
+    <color name="panel">#0D1520</color>
+    <color name="line">#1C2836</color>
+    <color name="text">#EAF2F0</color>
+    <color name="sub">#8493A0</color>
+    <color name="accent">#3BE0A6</color>
+    <color name="ok">#3BE0A6</color>
 </resources>

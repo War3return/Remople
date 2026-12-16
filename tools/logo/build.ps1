@@ -241,6 +241,8 @@ Save-Bitmap (New-Icon 512 0.52 0) "$root\src\Remople\Remote\icon-512.png"
 Save-Bitmap (New-Icon 432 0.42 0) "$root\android-remote\app\src\main\res\drawable-xxxhdpi\ic_launcher_foreground.png"
 Save-Bitmap (New-Icon 144 0.52 0) "$root\android-remote\app\src\main\res\mipmap-xxhdpi\ic_launcher.png"
 Save-Bitmap (New-Icon 192 0.52 0) "$root\android-remote\app\src\main\res\mipmap-xxxhdpi\ic_launcher.png"
+# 폰 앱 첫 화면 머리에 넣는 심볼 (투명 바탕)
+Save-Bitmap (New-Badge 160) "$root\android-remote\app\src\main\res\drawable-nodpi\logo_mark.png"
 
 # 가로형 로고 (README 머리): 원본에서 그림 둘레 여백만 고르게 남긴다
 $pad = [int](($allRows[1] - $allRows[0]) * 0.32)

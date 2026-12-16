@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Net.WebSockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -229,6 +230,18 @@ public static class RemoteServer
             if (shot == null) return Results.Problem("화면을 잡지 못했습니다");
             ctx.Response.Headers["X-Rotation"] = "0";
             return Results.Bytes(shot, "image/png");
+        });
+
+        // 폰 앱 첫 화면의 카드에 넣는 작은 미리보기(JPEG). 화면이 없으면(창이 최소화돼 있을 때 등) 204.
+        app.MapGet("/api/instances/{avd}/preview", async (HttpContext ctx, string avd) =>
+        {
+            if (!Authorized(ctx)) return Results.Unauthorized();
+            IntPtr top, region;
+            if (PcWindows.Find(avd) is { } win) top = region = win.Hwnd;
+            else if (await LdPlayer.FindAsync(avd) is { Ready: true } ld) { top = ld.TopWindow; region = ld.RenderWindow; }
+            else return Results.NotFound();
+            var jpeg = await PreviewAsync(avd, top, region);
+            return jpeg == null ? Results.NoContent() : Results.Bytes(jpeg, "image/jpeg");
         });
 
         // 폰에서 보낸 APK를 LD플레이어에 설치한다. 파일 이름은 ?name=
@@ -794,6 +807,40 @@ public static class RemoteServer
             return ms.ToArray();
         }
         catch { return null; }
+    }
+
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+
+    const int PreviewEdge = 480, PreviewQuality = 60, PreviewKeepMs = 500, PreviewWaitMs = 1500;
+    static readonly ConcurrentDictionary<string, (long At, byte[]? Jpeg)> Previews = new();
+    static readonly SemaphoreSlim PreviewGate = new(1, 1);
+
+    /// <summary>
+    /// 창 화면을 작게 줄인 JPEG 한 장. 폰 여러 대가 같이 물어도 0.5초에 한 번만 새로 잡고, 한 번에 한 창만 잡는다.
+    /// 창이 최소화돼 있으면 화면이 오지 않으므로 null (창을 건드리지 않는다).
+    /// </summary>
+    static async Task<byte[]?> PreviewAsync(string avd, IntPtr top, IntPtr region)
+    {
+        if (Previews.TryGetValue(avd, out var kept) && Environment.TickCount64 - kept.At < PreviewKeepMs) return kept.Jpeg;
+        await PreviewGate.WaitAsync();
+        try
+        {
+            if (Previews.TryGetValue(avd, out kept) && Environment.TickCount64 - kept.At < PreviewKeepMs) return kept.Jpeg;
+            byte[]? jpeg = null;
+            if (LdCapture.IsSupported && !IsIconic(top))
+            {
+                try
+                {
+                    using var capture = new LdCapture(top, region);
+                    using var cts = new CancellationTokenSource(PreviewWaitMs);
+                    jpeg = EncodeJpeg(await capture.Frames.ReadAsync(cts.Token), 0, PreviewQuality, PreviewEdge);
+                }
+                catch { /* 창이 닫히는 중이거나 화면이 제때 안 옴 */ }
+            }
+            Previews[avd] = (Environment.TickCount64, jpeg);
+            return jpeg;
+        }
+        finally { PreviewGate.Release(); }
     }
 
     static async Task<string?> ReceiveTextAsync(WebSocket ws, byte[] buffer, CancellationToken ct)

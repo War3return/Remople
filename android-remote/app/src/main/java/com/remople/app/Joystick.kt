@@ -36,7 +36,7 @@ class JoystickView(
     private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.argb(230, 255, 255, 255) }
     private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.WHITE }
     private val handleLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = Color.rgb(22, 23, 28)
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = Color.rgb(13, 21, 32)
     }
     private var dashFor = 0   // 점선 간격을 맞춰 둔 뷰 너비
     private val path = Path()

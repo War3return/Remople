@@ -36,7 +36,10 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -76,6 +79,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         private const val MIN_TOUCH_MS = 40L
         private const val REQ_FILES = 1
         private const val SAVE_FPS = 15   // 절전 모드·작은 창일 때 초당 화면 수
+        private const val NAV_KEY_DELAY_MS = 150L   // 뒤로·홈·최근 앱을 보내기 전에 기다리는 시간 (sendNavKey)
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -102,6 +106,15 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     private lateinit var bar: LinearLayout
     private val barButtons = mutableListOf<View>()
     private val barSpacers = mutableListOf<View>()
+    private var barDownX = 0f
+    private var barDownY = 0f
+    private var barSwiped = false
+    /** 폰의 내비게이션 바가 나와서 버튼 줄을 덮고 있는 동안 true. */
+    private var sysNavShown = false
+    private var sysNavHiddenAt = 0L
+    private val rehideBars = Runnable { hideSystemBars() }
+    private var pendingNavKey: Runnable? = null
+    private var imeShown = false
     private lateinit var toolsBtn: IconView
     private lateinit var kbBtn: IconView        // 폰 키보드 닫기 (글자 입력 중에만 보인다)
     private lateinit var netIcon: IconView      // 연결 상태 (지연에 따라 색이 바뀐다)
@@ -183,7 +196,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         stage.addView(pad, FrameLayout.LayoutParams(dp(130), dp(130)))
 
         padBar = label("조이스틱을 끌어서 옮기고, 오른쪽 아래 점을 끌어 크기를 바꿉니다   ·   완료", 13f, Color.WHITE).apply {
-            background = rounded(Color.argb(235, 20, 21, 26), 16, Color.argb(170, 255, 255, 255))
+            background = rounded(Color.argb(235, 9, 15, 24), 16, Color.argb(170, 255, 255, 255))
             setPadding(dp(14), dp(8), dp(14), dp(8))
             gravity = Gravity.CENTER
             isClickable = true
@@ -195,7 +208,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         })
 
         status = label("연결하는 중…", 14f).apply {
-            background = rounded(Color.argb(200, 20, 21, 26), 18)
+            background = rounded(Color.argb(200, 9, 15, 24), 18)
             setPadding(dp(16), dp(9), dp(16), dp(9))
             gravity = Gravity.CENTER
         }
@@ -239,6 +252,14 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
             else @Suppress("DEPRECATION") insets.systemWindowInsetBottom
             val below = if (!isLandscape() && bar.visibility == View.VISIBLE) bar.height else 0
             textBar.translationY = -(kb - below).coerceAtLeast(0).toFloat()
+            if (Build.VERSION.SDK_INT >= 30) {
+                val imeNow = insets.isVisible(WindowInsets.Type.ime())
+                // 폰의 내비게이션 바가 나와 있는 동안은 버튼 줄을 잠근다 (키보드가 떠서 같이 나온 것은 뺀다)
+                onSysNav(insets.isVisible(WindowInsets.Type.navigationBars()) && !imeNow)
+                // 닫기 버튼이 따로 없으므로, 키보드를 내리면 입력 칸도 같이 닫는다
+                if (imeShown && !imeNow && textBar.visibility == View.VISIBLE) hideTextBar()
+                imeShown = imeNow
+            }
             insets
         }
 
@@ -268,10 +289,14 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     private fun ripple(mask: android.graphics.drawable.Drawable? = null) =
         RippleDrawable(ColorStateList.valueOf(Color.argb(70, 255, 255, 255)), null, mask)
 
-    /** 버튼 줄: [툴] … [뒤로][홈][최근 앱] … [키보드 닫기][연결 상태]. 가로 화면은 세로로, 세로 화면은 가로로 놓인다. */
+    /**
+     * 버튼 줄: [툴][빈 칸] … [뒤로][홈][최근 앱] … [키보드 닫기][연결 상태]. 가로 화면은 세로로, 세로 화면은 가로로 놓인다.
+     * 양쪽 끝이 두 칸씩으로 같아서 가운데 세 버튼이 화면 정중앙에 온다 (홈이 폰의 진짜 홈 버튼 자리와 겹친다).
+     */
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildBar(): LinearLayout {
         val b = LinearLayout(this).apply {
-            setBackgroundColor(Color.rgb(22, 23, 28))
+            setBackgroundColor(Color.rgb(13, 21, 32))
             gravity = Gravity.CENTER
         }
         fun btn(icon: Icon, desc: String, onClick: () -> Unit): IconView =
@@ -280,19 +305,63 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
                 setPadding(dp(13), dp(13), dp(13), dp(13))
                 background = ripple()
                 isClickable = true
-                setOnClickListener { onClick() }
+                // 폰의 진짜 버튼을 꺼내려고 쓸어 올린 것이면 누른 것으로 치지 않는다
+                setOnTouchListener { _, e -> trackBarTouch(e); false }
+                setOnClickListener { if (barClickAllowed()) onClick() }
                 b.addView(this); barButtons += this
             }
         fun spacer() { val v = View(this); b.addView(v); barSpacers += v }
         toolsBtn = btn(Icon.GRID, "툴") { toggleTools() }
+        View(this).also { b.addView(it); barButtons += it }   // 오른쪽 끝의 두 칸과 폭을 맞추는 빈 칸
         spacer()
-        btn(Icon.BACK, "뒤로") { sendKey("GoBack") }
-        btn(Icon.HOME, "홈") { sendKey("GoHome") }
-        btn(Icon.RECENT, "최근 앱") { sendKey("AppSwitch") }
+        btn(Icon.BACK, "뒤로") { sendNavKey("GoBack") }
+        btn(Icon.HOME, "홈") { sendNavKey("GoHome") }
+        btn(Icon.RECENT, "최근 앱") { sendNavKey("AppSwitch") }
         spacer()
         kbBtn = btn(Icon.KEYBOARD_DOWN, "키보드 닫기") { hideTextBar() }.apply { visibility = View.INVISIBLE }
         netIcon = btn(Icon.WIFI, "연결 상태") { toggleStats() }.apply { color = C.off }
         return b
+    }
+
+    /** 버튼 줄을 누른 손가락이 얼마나 움직였는지 본다. 많이 움직였으면 쓸어 넘긴 것이다. */
+    private fun trackBarTouch(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { barDownX = e.rawX; barDownY = e.rawY; barSwiped = false }
+            MotionEvent.ACTION_MOVE ->
+                if (Math.hypot((e.rawX - barDownX).toDouble(), (e.rawY - barDownY).toDouble()) > dp(10)) barSwiped = true
+        }
+    }
+
+    /**
+     * 버튼 줄의 버튼이 지금 눌려도 되는지.
+     * 폰의 내비게이션 바(뒤로·홈·최근)는 우리 버튼 줄 바로 위에 겹쳐 나오므로, 그것을 꺼내는 쓸어 올리기와
+     * 그것이 나와 있는 동안(그리고 들어간 직후 잠깐)의 누름은 폰 버튼을 누르려던 것으로 보고 버린다.
+     */
+    private fun barClickAllowed(): Boolean =
+        !barSwiped && !sysNavShown && SystemClock.uptimeMillis() - sysNavHiddenAt > 300
+
+    /**
+     * 뒤로·홈·최근 앱은 폰의 진짜 버튼과 같은 자리에 있어서, 아주 잠깐 기다렸다가 보낸다.
+     * 그 사이에 이 앱이 뒤로 밀려나면(폰의 홈·최근 앱을 누른 것) 보내지 않는다 — cancelNavKey().
+     */
+    private fun sendNavKey(name: String) {
+        cancelNavKey()
+        pendingNavKey = Runnable { pendingNavKey = null; sendKey(name) }.also { main.postDelayed(it, NAV_KEY_DELAY_MS) }
+    }
+
+    private fun cancelNavKey() {
+        pendingNavKey?.let { main.removeCallbacks(it) }
+        pendingNavKey = null
+    }
+
+    /** 폰의 내비게이션 바가 나왔는지에 맞춰 버튼 줄을 잠그고(흐리게), 잠시 뒤 폰 바를 다시 숨긴다. */
+    private fun onSysNav(shown: Boolean) {
+        if (shown == sysNavShown) return
+        sysNavShown = shown
+        if (shown) cancelNavKey()
+        main.removeCallbacks(rehideBars)
+        if (shown) main.postDelayed(rehideBars, 3500) else sysNavHiddenAt = SystemClock.uptimeMillis()
+        bar.alpha = if (shown) 0.35f else 1f
     }
 
     /** 툴 패널: 위에 인스턴스 이름·연결 상태와 나가기, 아래에 기능 타일 격자(14개). */
@@ -361,7 +430,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         updateTiles()
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(252, 22, 23, 28))
+            setBackgroundColor(Color.argb(252, 13, 21, 32))
             isClickable = true // 패널의 빈 곳을 눌러도 뒤의 안드로이드 화면으로 터치가 가지 않게
             elevation = dp(8).toFloat()
             addView(head)
@@ -484,6 +553,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     /** 홈 버튼 등으로 나갈 때 작은 창으로 계속 보여 준다 (설정에서 끌 수 있음). */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        cancelNavKey()
         if (Server.autoPip && ws != null && !busy) enterPip()
     }
 
@@ -534,7 +604,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus) hideSystemBars() else cancelNavKey()
     }
 
     private fun hideSystemBars() {
@@ -542,7 +612,9 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
             window.setDecorFitsSystemWindows(false)
             window.insetsController?.let {
                 it.hide(WindowInsets.Type.systemBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                // 쓸어서 꺼낸 폰 바가 '나와 있다'는 것을 앱이 알 수 있는 방식 (잠깐 겹쳐 뜨는 방식은 앱에 알려 주지 않아서
+                // 그 밑에 깔린 우리 버튼을 잠글 수 없다). 꺼낸 바는 onSysNav가 몇 초 뒤 다시 숨긴다.
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_BARS_BY_SWIPE
             }
         } else {
             @Suppress("DEPRECATION")
@@ -766,6 +838,8 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     // ---------- 터치 ----------
 
     private fun onScreenTouch(e: MotionEvent) {
+        // 폰 바를 꺼내 놓고 화면을 다시 만지면 폰 바를 바로 넣는다
+        if (sysNavShown && e.actionMasked == MotionEvent.ACTION_DOWN) hideSystemBars()
         if (tools.visibility == View.VISIBLE && e.actionMasked == MotionEvent.ACTION_DOWN) {
             closeTools()
             return
@@ -914,37 +988,55 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     // ---------- 메뉴 동작 ----------
 
     /** 화면 아래 입력 줄: [글자 칸][⌫][보내기]. 폰 키보드로 쓰고 보내면 안드로이드 글자 칸에 붙여 넣는다. */
+    /**
+     * 글자 입력 칸: 흰 칸 하나뿐이다. 엔터로 보내고, 빈 칸에서 엔터·지우기를 누르면 그 키가 그대로 PC로 간다
+     * (이미 보낸 글자를 지우거나, 게임 채팅을 보낼 때). 키보드를 내리면 칸도 같이 사라진다.
+     */
     private fun buildTextBar(): View {
-        textIn = EditText(this).apply {
-            hint = "폰 키보드로 입력 (한글 가능) · 빈 칸에서 보내기 = 엔터"
-            setHintTextColor(Color.argb(140, 255, 255, 255))
-            setTextColor(Color.WHITE)
+        textIn = object : EditText(this) {
+            // 화면 키보드의 지우기는 키 입력이 아니라 '앞 글자 지우기' 요청으로 오므로 여기서 받는다
+            override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+                val base = super.onCreateInputConnection(outAttrs) ?: return null
+                return object : InputConnectionWrapper(base, true) {
+                    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                        if (text.isEmpty() && beforeLength > 0) { sendKey("Backspace"); return true }
+                        return super.deleteSurroundingText(beforeLength, afterLength)
+                    }
+                    override fun sendKeyEvent(event: KeyEvent): Boolean {
+                        if (text.isEmpty() && event.keyCode == KeyEvent.KEYCODE_DEL) {
+                            if (event.action == KeyEvent.ACTION_DOWN) sendKey("Backspace")
+                            return true
+                        }
+                        return super.sendKeyEvent(event)
+                    }
+                }
+            }
+
+            // 폰에 붙인 진짜 키보드의 지우기
+            override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+                if (keyCode == KeyEvent.KEYCODE_DEL && text.isEmpty()) { sendKey("Backspace"); return true }
+                return super.onKeyDown(keyCode, event)
+            }
+        }.apply {
+            hint = "쓰고 엔터로 보냅니다"
+            setHintTextColor(Color.rgb(132, 147, 160))
+            setTextColor(Color.rgb(16, 20, 28))
             textSize = 16f
-            background = rounded(Color.argb(255, 36, 38, 45), 10, C.line)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(Color.WHITE, 12)
+            elevation = dp(6).toFloat()
+            setPadding(dp(14), dp(11), dp(14), dp(11))
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
             isSingleLine = true
-            setOnEditorActionListener { _, action, _ ->
-                if (action == EditorInfo.IME_ACTION_SEND) { submitText(); true } else false
+            setOnEditorActionListener { _, action, event ->
+                val enterKey = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER
+                if (action == EditorInfo.IME_ACTION_SEND || enterKey) {
+                    if (event == null || event.action == KeyEvent.ACTION_DOWN) submitText()
+                    true
+                } else false
             }
         }
-        fun button(text: String, onClick: () -> Unit) = label(text, 15f, Color.WHITE).apply {
-            gravity = Gravity.CENTER
-            background = rounded(Color.argb(255, 52, 55, 66), 10)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener { onClick() }
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.argb(230, 20, 21, 26), 14, C.line)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            addView(textIn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(button("⌫") { sendKey("Backspace") }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
-            addView(button("보내기") { submitText() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
-            addView(button("✕") { hideTextBar() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
-        }
+        return textIn
     }
 
     private fun showTextBar() {

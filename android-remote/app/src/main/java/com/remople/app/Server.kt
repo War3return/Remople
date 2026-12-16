@@ -134,6 +134,21 @@ object Server {
         }
     }
 
+    /**
+     * 첫 화면 카드에 넣을 작은 미리보기(JPEG).
+     * 빈 배열 = PC가 지금 화면을 못 잡음(창이 최소화돼 있을 때 등), null = 미리보기가 없는 예전 PC 앱이거나 인스턴스가 사라짐.
+     */
+    @Throws(IOException::class)
+    fun preview(avd: String): ByteArray? =
+        http.newCall(request("/api/instances/${android.net.Uri.encode(avd)}/preview").build()).execute().use { r ->
+            when (r.code) {
+                200 -> r.body!!.bytes()
+                204 -> ByteArray(0)
+                401 -> throw AuthException()
+                else -> null
+            }
+        }
+
     /** 절전 모드: 화면을 초당 15장까지만 받는다. */
     var powerSave: Boolean
         get() = prefs.getBoolean("powerSave", false)

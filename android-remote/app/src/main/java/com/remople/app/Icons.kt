@@ -13,6 +13,8 @@ enum class Icon {
     GRID, BACK, HOME, RECENT, KEYBOARD_DOWN, WIFI,
     CAMERA, UPLOAD, VOL_UP, VOL_DOWN, KEYBOARD, SWAP, PIP,
     SOUND_ON, SOUND_OFF, QUALITY, BATTERY, STATS, HIDE, EXIT, JOYSTICK, ADJUST,
+    /** 첫 화면 아래 탭 줄: 화면 목록 / 설정 */
+    SCREENS, SETTINGS,
 }
 
 class IconView(context: Context, icon: Icon, color: Int) : View(context) {
@@ -142,6 +144,16 @@ class IconView(context: Context, icon: Icon, color: Int) : View(context) {
                 line(c, 12f, 3.5f, 12f, 20.5f); line(c, 3.5f, 12f, 20.5f, 12f)
                 line(c, 9.5f, 6f, 12f, 3.5f, 14.5f, 6f); line(c, 9.5f, 18f, 12f, 20.5f, 14.5f, 18f)
                 line(c, 6f, 9.5f, 3.5f, 12f, 6f, 14.5f); line(c, 18f, 9.5f, 20.5f, 12f, 18f, 14.5f)
+            }
+            Icon.SCREENS -> {
+                // 받침대 달린 화면
+                rect(c, 3f, 4.5f, 21f, 16.5f, 2.2f)
+                line(c, 12f, 16.5f, 12f, 20f); line(c, 8.5f, 20f, 15.5f, 20f)
+            }
+            Icon.SETTINGS -> {
+                // 조절 막대 세 줄
+                line(c, 4f, 7f, 20f, 7f); line(c, 4f, 12f, 20f, 12f); line(c, 4f, 17f, 20f, 17f)
+                c.drawCircle(15.5f, 7f, 2.3f, fill); c.drawCircle(8.5f, 12f, 2.3f, fill); c.drawCircle(14f, 17f, 2.3f, fill)
             }
         }
     }
