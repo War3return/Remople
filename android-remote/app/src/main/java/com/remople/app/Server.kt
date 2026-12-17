@@ -177,6 +177,18 @@ object Server {
         get() = prefs.getFloat("padSize", 0.36f)
         set(v) = prefs.edit().putFloat("padSize", v).apply()
 
+    /** 키 버튼 크기: 보이는 화면의 짧은 변을 1로 본 값. */
+    var keySize: Float
+        get() = prefs.getFloat("keySize", 0.15f)
+        set(v) = prefs.edit().putFloat("keySize", v).apply()
+
+    /**
+     * 화면에 올려 둔 키 버튼들. 게임마다 쓰는 키가 달라서 대상(PC 프로그램 창)마다 따로 기억한다.
+     * JSON 배열: [{"k":"Alt","x":0.9,"y":0.8}, …] — k는 키 이름(PcKeys), x·y는 버튼 가운데의 자리(보이는 화면 기준 0~1).
+     */
+    fun keyButtons(avd: String): String = prefs.getString("keys:$avd", null) ?: "[]"
+    fun saveKeyButtons(avd: String, json: String) = prefs.edit().putString("keys:$avd", json).apply()
+
     /** 홈으로 나가면 작은 창(PiP)으로 계속 보여 줄지. */
     var autoPip: Boolean
         get() = prefs.getBoolean("autoPip", true)

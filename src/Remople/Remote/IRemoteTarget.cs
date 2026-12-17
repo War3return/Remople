@@ -43,10 +43,10 @@ interface IRemoteTarget : IAsyncDisposable
     /// <summary>GoBack, GoHome, AppSwitch, AudioVolumeUp, AudioVolumeDown …</summary>
     void PressNamedKey(string name);
 
-    /// <summary>방향키처럼 누르고 있는 키를 받는 대상인지. true면 폰이 화면 위에 조이스틱을 보여 준다.</summary>
+    /// <summary>키보드 키를 누르고 있을 수 있는 대상인지. true면 폰이 화면 위에 조이스틱과 키 버튼을 보여 준다.</summary>
     bool HasKeys => false;
 
-    /// <summary>키를 누른 채로 두거나(down) 뗀다. name: Left, Right, Up, Down. 받지 않는 대상이면 아무 일도 없다.</summary>
+    /// <summary>키를 누른 채로 두거나(down) 뗀다. name: Left, Right, Up, Down, Alt, Ctrl, A, 1, F1 … 받지 않는 대상이나 모르는 이름이면 아무 일도 없다.</summary>
     void HoldKey(string name, bool down) { }
 
     /// <summary>폰 키보드로 쓴 글자를 넣는다 (한글 포함).</summary>

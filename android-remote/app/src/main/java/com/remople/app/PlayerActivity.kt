@@ -52,6 +52,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
@@ -64,8 +65,8 @@ import kotlin.math.min
  * 인스턴스 하나를 전체 화면으로 보여 주고 터치·키를 보낸다.
  *
  * 서버 → 폰 바이너리: [1]=JPEG, [2][플래그][회전]=H.264 프레임, [3]=소리 PCM, [4]=H.264 설정(avcC)
- * 서버 → 폰 JSON: codec(pad=true면 조이스틱을 쓸 수 있는 대상) / ime(안드로이드 글자 칸이 열림·닫힘 → 폰 키보드 입력 줄을 띄우고 닫는다) / pong
- * 폰 → 서버 JSON: ack / t(터치) / key / hold(조이스틱 방향키 누름·뗌) / text / audio / fps(초당 최대 화면 수) / ping(지연 측정)
+ * 서버 → 폰 JSON: codec(pad=true면 조이스틱을, keys=true면 키 버튼도 쓸 수 있는 대상) / ime(안드로이드 글자 칸이 열림·닫힘 → 폰 키보드 입력 줄을 띄우고 닫는다) / pong
+ * 폰 → 서버 JSON: ack / t(터치) / key / hold(조이스틱 방향키·키 버튼의 누름·뗌) /text / audio / fps(초당 최대 화면 수) / ping(지연 측정)
  * 화면 캡처·파일 보내기는 웹소켓이 아니라 HTTP(/api/instances/{avd}/screenshot, /upload)로 한다.
  * H.264 화면은 안드로이드 프레임버퍼 방향 그대로 오고, 회전값만큼 반시계로 돌려서 보여 준다.
  */
@@ -96,9 +97,17 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
     private lateinit var stats: TextView
     private lateinit var pad: JoystickView      // 화면 위 조이스틱 (PC 프로그램 창에서 방향키로 들어간다)
     private var padAvailable = false            // 지금 보는 대상이 방향키를 받는지 (PC가 연결할 때 알려 준다)
-    private lateinit var padBar: TextView       // 조이스틱 조절 중 안내 (누르면 조절을 끝낸다)
-    private var padEditing = false              // 조이스틱 자리·크기 조절 중
+    private lateinit var editBar: LinearLayout  // 조절 중 위쪽에 뜨는 줄: 키 추가 · 크기 · 완료
+    private lateinit var addKeyBtn: View
+    private lateinit var keySizeBtns: View
+    private lateinit var editHint: TextView
+    private var padEditing = false              // 조이스틱·키 버튼의 자리와 크기 조절 중
     private var padSizePx = 0f                  // 조절 중인 크기 (px, 소수점까지)
+
+    // 키 버튼: PC 프로그램 창에서 화면에 올려 두는 키보드 키 (점프·공격·스킬). 게임마다 따로 기억한다
+    private val keyViews = mutableListOf<KeyButtonView>()
+    private var keysAvailable = false           // PC가 방향키 말고 다른 키도 받는지 (1.0.5부터 연결할 때 알려 준다)
+    private var keysFor = ""                    // keyViews가 어느 대상의 것인지
 
     // 화면 배치: body = [stage(안드로이드 화면)][bar(버튼 줄)]. 가로 화면은 버튼 줄이 오른쪽, 세로 화면은 아래.
     private lateinit var body: LinearLayout
@@ -195,15 +204,9 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         pad.visibility = View.GONE
         stage.addView(pad, FrameLayout.LayoutParams(dp(130), dp(130)))
 
-        padBar = label("조이스틱을 끌어서 옮기고, 오른쪽 아래 점을 끌어 크기를 바꿉니다   ·   완료", 13f, Color.WHITE).apply {
-            background = rounded(Color.argb(235, 9, 15, 24), 16, Color.argb(170, 255, 255, 255))
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            gravity = Gravity.CENTER
-            isClickable = true
-            setOnClickListener { endPadEdit() }
-            visibility = View.GONE
-        }
-        stage.addView(padBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+        editBar = buildEditBar()
+        editBar.visibility = View.GONE
+        stage.addView(editBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(dp(12), dp(10), dp(12), 0)
         })
 
@@ -364,7 +367,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         bar.alpha = if (shown) 0.35f else 1f
     }
 
-    /** 툴 패널: 위에 인스턴스 이름·연결 상태와 나가기, 아래에 기능 타일 격자(14개). */
+    /** 툴 패널: 위에 인스턴스 이름·연결 상태와 나가기, 아래에 기능 타일 격자(15개). */
     private fun buildTools(): LinearLayout {
         toolsTitle = label(instName, 16f, Color.WHITE, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         toolsSub = label("연결하는 중", 12f, C.sub)
@@ -427,6 +430,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         tile(Icon.HIDE, "메뉴 숨기기") { closeTools(); setBarHidden(true) }
         padTile = tile(Icon.JOYSTICK, "") { togglePad() }
         tile(Icon.ADJUST, "조이스틱 조절") { startPadEdit() }
+        tile(Icon.KEYCAP, "키 버튼") { startKeyEdit() }
         updateTiles()
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -662,6 +666,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         }
         for (i in slots.indices) slots[i] = -1
         if (::pad.isInitialized) pad.reset()   // PC가 끊길 때 키를 뗀다
+        for (k in keyViews) k.reset()
     }
 
     private val reconnectRunnable = Runnable { connect() }
@@ -702,9 +707,12 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
             codecName = if (h264) "H.264" else "JPEG"
             val hint = if (h264) "H.264로 연결됨" + (if (msg.optString("enc") == "h264_nvenc") " (GPU 인코딩)" else "") else "JPEG로 연결됨"
             val padNow = msg.optBoolean("pad", false)
+            val keysNow = msg.optBoolean("keys", false)
             main.post {
                 if (!current()) return@post
                 padAvailable = padNow
+                keysAvailable = keysNow
+                if (keysFor != avd) loadKeys()
                 placePad()
                 flashStatus(hint)
             }
@@ -906,11 +914,12 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         ws?.send("{\"k\":\"hold\",\"n\":\"$name\",\"d\":${if (down) 1 else 0}}")
     }
 
-    /** 조이스틱을 보이거나 숨기고, 그림이 놓인 곳에 맞춰 크기와 자리를 정한다. */
+    /** 조이스틱(과 키 버튼)을 보이거나 숨기고, 그림이 놓인 곳에 맞춰 크기와 자리를 정한다. */
     private fun placePad() {
-        val show = padAvailable && Server.padOn && !inPip && drawRect.width() > 0
-        if (!show) {
-            if (padEditing) endPadEdit()
+        val usable = padAvailable && !inPip && drawRect.width() > 0
+        if (!usable && padEditing) endPadEdit()
+        placeKeys()
+        if (!usable || !Server.padOn) {
             if (pad.visibility == View.VISIBLE) { pad.releaseAll(); pad.visibility = View.GONE }
             return
         }
@@ -923,6 +932,7 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         pad.translationY = (drawRect.top + Server.padY * drawRect.height() - size / 2f)
             .coerceIn(0f, (stage.height - size).coerceAtLeast(0).toFloat())
         pad.visibility = View.VISIBLE
+        pad.editing = padEditing
     }
 
     // 조이스틱 크기의 한계: 너무 작아 못 잡거나 화면을 다 덮지 않게
@@ -965,24 +975,285 @@ class PlayerActivity : Activity(), TextureView.SurfaceTextureListener {
         flashStatus(if (Server.padOn) "조이스틱을 켰습니다 · 툴의 '조이스틱 조절'로 자리와 크기를 바꿀 수 있습니다" else "조이스틱을 껐습니다")
     }
 
-    /** 조이스틱 조절: 방향키는 보내지 않고, 끌어서 옮기고 모서리 점으로 크기를 바꾼다. 위쪽 안내를 누르면 끝난다. */
+    /** 조이스틱 조절: 방향키는 보내지 않고, 끌어서 옮기고 모서리 점으로 크기를 바꾼다. 키 버튼도 같이 옮길 수 있다. */
     private fun startPadEdit() {
         closeTools()
         if (!padAvailable) { flashStatus("조이스틱은 PC 프로그램 창에서만 쓸 수 있습니다"); return }
         if (!Server.padOn) { Server.padOn = true; updateTiles() }
-        placePad()
-        if (pad.visibility != View.VISIBLE) return
+        beginEdit()
+    }
+
+    /** 조절 모드로 들어간다. 위쪽 줄의 '완료'나 폰의 뒤로 가기로 끝난다. */
+    private fun beginEdit() {
+        if (inPip || drawRect.width() <= 0) return
         padEditing = true
-        pad.editing = true
-        padBar.visibility = View.VISIBLE
+        placePad()
+        val keysVisible = if (keysAvailable) View.VISIBLE else View.GONE
+        addKeyBtn.visibility = keysVisible
+        keySizeBtns.visibility = keysVisible
+        editHint.text = if (keysAvailable) "끌어서 옮깁니다 · 키 버튼은 누르면 바꾸거나 지울 수 있습니다 · 조이스틱은 오른쪽 아래 점으로 크기를 바꿉니다"
+        else "조이스틱을 끌어서 옮기고, 오른쪽 아래 점을 끌어 크기를 바꿉니다"
+        editBar.visibility = View.VISIBLE
     }
 
     private fun endPadEdit() {
         if (!padEditing) return
         padEditing = false
         pad.editing = false
-        padBar.visibility = View.GONE
-        savePad()
+        for (k in keyViews) k.editing = false
+        editBar.visibility = View.GONE
+        if (pad.visibility == View.VISIBLE) savePad()
+    }
+
+    /** 조절 중 화면 위쪽에 뜨는 줄: [키 추가] [작게] [크게] [완료]와 그 아래 한 줄 안내. */
+    private fun buildEditBar(): LinearLayout {
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        fun pill(text: String, primary: Boolean = false, onClick: () -> Unit) =
+            label(text, 13f, if (primary) C.onAccent else Color.WHITE, bold = primary).apply {
+                background = if (primary) rounded(C.accent, 16) else rounded(Color.argb(235, 9, 15, 24), 16, Color.argb(170, 255, 255, 255))
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                gravity = Gravity.CENTER
+                isClickable = true
+                contentDescription = text
+                setOnClickListener { onClick() }
+            }
+        fun gap() = LinearLayout.LayoutParams(wrap, wrap).apply { marginEnd = dp(6) }
+        addKeyBtn = pill("키 추가") { addKey() }
+        keySizeBtns = LinearLayout(this).apply {
+            addView(pill("작게") { changeKeySize(-0.015f) }, gap())
+            addView(pill("크게") { changeKeySize(0.015f) })
+        }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            addView(addKeyBtn, gap())
+            addView(keySizeBtns, gap())
+            addView(pill("완료", primary = true) { endPadEdit() })
+        }
+        editHint = label("", 11.5f, Color.argb(235, 255, 255, 255)).apply {
+            background = rounded(Color.argb(175, 9, 15, 24), 10)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            gravity = Gravity.CENTER
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(row)
+            addView(editHint, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(6) })
+        }
+    }
+
+    // ---------- 키 버튼 ----------
+
+    /** 지금 대상에 기억해 둔 키 버튼들을 화면에 올린다 (대상이 바뀌면 다시 부른다). */
+    private fun loadKeys() {
+        for (v in keyViews) { v.release(); stage.removeView(v) }
+        keyViews.clear()
+        keysFor = avd
+        val saved = try { JSONArray(Server.keyButtons(avd)) } catch (_: Exception) { JSONArray() }
+        for (i in 0 until saved.length()) {
+            val o = saved.optJSONObject(i) ?: continue
+            val name = o.optString("k")
+            if (PcKeys.known(name)) newKeyView(name, o.optDouble("x", 0.5).toFloat(), o.optDouble("y", 0.5).toFloat())
+        }
+    }
+
+    private fun newKeyView(name: String, x: Float, y: Float): KeyButtonView {
+        val v = KeyButtonView(this, name,
+            onKey = { n, down -> sendHold(n, down) },
+            onDrag = { view, dx, dy, done -> moveKey(view, dx, dy, done) },
+            onPick = { view -> editKey(view) })
+        v.posX = x.coerceIn(0f, 1f)
+        v.posY = y.coerceIn(0f, 1f)
+        v.visibility = View.GONE
+        // 조이스틱 바로 위, 안내 글자·입력 칸보다는 아래에 놓는다
+        stage.addView(v, stage.indexOfChild(pad) + 1, FrameLayout.LayoutParams(dp(56), dp(56)))
+        keyViews += v
+        return v
+    }
+
+    private fun keySizePx() = (min(drawRect.width(), drawRect.height()) * Server.keySize).toInt().coerceIn(dp(34), dp(150))
+
+    /** 키 버튼들을 보이거나 숨기고, 그림이 놓인 곳에 맞춰 크기와 자리를 정한다. */
+    private fun placeKeys() {
+        val show = keysAvailable && !inPip && drawRect.width() > 0
+        val size = keySizePx()
+        for (v in keyViews) {
+            if (!show) {
+                if (v.visibility == View.VISIBLE) { v.release(); v.visibility = View.GONE }
+                continue
+            }
+            // 크기가 그대로면 다시 놓지 않는다 (배치를 다시 부르면 이 함수가 또 불린다)
+            if (v.layoutParams.width != size) v.layoutParams = FrameLayout.LayoutParams(size, size)
+            v.translationX = (drawRect.left + v.posX * drawRect.width() - size / 2f)
+                .coerceIn(0f, (stage.width - size).coerceAtLeast(0).toFloat())
+            v.translationY = (drawRect.top + v.posY * drawRect.height() - size / 2f)
+                .coerceIn(0f, (stage.height - size).coerceAtLeast(0).toFloat())
+            v.editing = padEditing
+            v.visibility = View.VISIBLE
+        }
+    }
+
+    /** 조절 중: 키 버튼이 손가락을 따라 움직이고, 손을 떼면 그 자리를 기억한다. */
+    private fun moveKey(v: KeyButtonView, dx: Float, dy: Float, done: Boolean) {
+        val size = v.width
+        v.translationX = (v.translationX + dx).coerceIn(0f, (stage.width - size).coerceAtLeast(0).toFloat())
+        v.translationY = (v.translationY + dy).coerceIn(0f, (stage.height - size).coerceAtLeast(0).toFloat())
+        if (!done || drawRect.width() <= 0 || drawRect.height() <= 0) return
+        v.posX = ((v.translationX + size / 2f - drawRect.left) / drawRect.width()).coerceIn(0f, 1f)
+        v.posY = ((v.translationY + size / 2f - drawRect.top) / drawRect.height()).coerceIn(0f, 1f)
+        saveKeys()
+    }
+
+    private fun saveKeys() {
+        val arr = JSONArray()
+        for (v in keyViews) arr.put(JSONObject().put("k", v.name).put("x", v.posX.toDouble()).put("y", v.posY.toDouble()))
+        Server.saveKeyButtons(keysFor, arr.toString())
+    }
+
+    private fun changeKeySize(delta: Float) {
+        Server.keySize = (Server.keySize + delta).coerceIn(0.08f, 0.32f)
+        placeKeys()
+    }
+
+    /** 툴의 '키 버튼': 조절 모드로 들어가고, 아직 올린 키가 없으면 바로 고르게 한다. */
+    private fun startKeyEdit() {
+        closeTools()
+        if (!padAvailable) { flashStatus("키 버튼은 PC 프로그램 창에서만 쓸 수 있습니다"); return }
+        if (!keysAvailable) { flashStatus("키 버튼을 쓰려면 PC의 리모플을 1.0.5 이상으로 올려야 합니다"); return }
+        beginEdit()
+        if (padEditing && keyViews.isEmpty()) addKey()
+    }
+
+    /** 키를 여러 개 골라 한 번에 올린다 (숫자 줄, F1~F12처럼 여럿이 필요할 때 하나씩 올리지 않게). */
+    private fun addKey() = pickKey("올릴 키를 고릅니다", multi = true) { names ->
+        // 하나만 올릴 때는 엄지가 닿는 오른쪽 아래부터, 여러 개는 위쪽에서 가로로 줄지어 놓는다. 그다음은 끌어서 옮기면 된다
+        val spots = freeSpots(bottomRightFirst = names.size == 1)
+        names.forEachIndexed { i, name ->
+            val (x, y) = spots.getOrNull(i) ?: (0.5f to 0.5f)
+            newKeyView(name, x, y)
+        }
+        placeKeys()
+        saveKeys()
+    }
+
+    /**
+     * 새 키 버튼을 놓을 빈 자리들 (버튼 가운데, 보이는 화면 기준 0~1). 화면을 버튼 크기의 칸으로 나누고,
+     * 다른 키 버튼이나 조이스틱이 이미 있는 칸은 뺀다.
+     */
+    private fun freeSpots(bottomRightFirst: Boolean): List<Pair<Float, Float>> {
+        val w = drawRect.width(); val h = drawRect.height()
+        if (w <= 0 || h <= 0) return emptyList()
+        val step = keySizePx() * 1.08f
+        val cols = (w / step).toInt().coerceAtLeast(1)
+        val rows = (h / step).toInt().coerceAtLeast(1)
+        // 여러 개를 놓을 때는 둘째 줄부터: 맨 윗줄은 조절 중에 위쪽 줄(키 추가·완료)에 가린다
+        val rowOrder = if (bottomRightFirst) (0 until rows).toList() else (1 until rows) + 0
+        val spots = ArrayList<Pair<Float, Float>>()
+        for (r in rowOrder) for (c in 0 until cols) {
+            val fromEdgeX = (c + 0.5f) * step / w
+            val fromEdgeY = (r + 0.5f) * step / h
+            val x = if (bottomRightFirst) 1f - fromEdgeX else fromEdgeX
+            val y = if (bottomRightFirst) 1f - fromEdgeY else fromEdgeY
+            val px = drawRect.left + x * w
+            val py = drawRect.top + y * h
+            val onKey = keyViews.any { kotlin.math.abs(it.posX - x) * w < step * 0.9f && kotlin.math.abs(it.posY - y) * h < step * 0.9f }
+            val onPad = pad.visibility == View.VISIBLE &&
+                px > pad.translationX - step / 2 && px < pad.translationX + pad.width + step / 2 &&
+                py > pad.translationY - step / 2 && py < pad.translationY + pad.height + step / 2
+            if (!onKey && !onPad) spots += x to y
+        }
+        return spots
+    }
+
+    /** 조절 중에 키 버튼을 눌렀을 때: 다른 키로 바꾸거나 지운다. */
+    private fun editKey(v: KeyButtonView) {
+        AlertDialog.Builder(this)
+            .setTitle("${PcKeys.label(v.name)} 키 버튼")
+            .setItems(arrayOf("다른 키로 바꾸기", "지우기")) { _, i ->
+                if (i == 0) pickKey("바꿀 키를 고릅니다", multi = false) { v.name = it.first(); saveKeys() }
+                else {
+                    v.release()
+                    stage.removeView(v)
+                    keyViews -= v
+                    saveKeys()
+                }
+            }
+            .setNegativeButton("취소", null)
+            .setOnDismissListener { hideSystemBars() }
+            .show()
+    }
+
+    /**
+     * 키 고르기 창: 묶음별로 키를 늘어놓는다.
+     * multi가 아니면 하나를 누르는 순간 닫히면서 그 키를 돌려준다 (키 바꾸기).
+     * multi면 여러 개를 눌러 고른 뒤 '올리기'로 한 번에 돌려준다. 이미 화면에 올린 키는 흐리게 보이고 고를 수 없다.
+     */
+    private fun pickKey(title: String, multi: Boolean, onPicked: (List<String>) -> Unit) {
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val land = isLandscape()
+        var dialog: AlertDialog? = null
+        val chosen = LinkedHashSet<String>()
+        val have = if (multi) keyViews.map { it.name }.toSet() else emptySet()
+        fun paint(cell: TextView, on: Boolean) {
+            cell.background = pressable(if (on) rounded(C.accentSoft, 8, C.accent) else rounded(C.panel, 8, C.line), 8)
+            cell.setTextColor(if (on) C.accent else C.text)
+        }
+        fun updateOk() {
+            val ok = dialog?.getButton(AlertDialog.BUTTON_POSITIVE) ?: return
+            ok.isEnabled = chosen.isNotEmpty()
+            ok.text = if (chosen.isEmpty()) "올리기" else "${chosen.size}개 올리기"
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(8))
+        }
+        if (multi) box.addView(label("여러 개를 고른 뒤 '올리기'를 누릅니다. 아래로 내리면 글자와 그 밖의 키가 있습니다.", 12f, C.sub),
+            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(2) })
+        for (group in PcKeys.groups) {
+            box.addView(label(group.title, 12f, C.sub), LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(10); bottomMargin = dp(4) })
+            // 글자가 긴 키(Space, Shift)가 있는 묶음은 칸을 넓게 잡는다
+            val wide = group.keys.any { it.label.length > 3 }
+            val cells = GridLayout(this).apply { columnCount = if (wide) (if (land) 6 else 4) else (if (land) 10 else 6) }
+            for (key in group.keys) {
+                val cell = label(key.label, 14f, C.text).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setPadding(0, dp(9), 0, dp(9))
+                    contentDescription = "${key.label} 키"
+                }
+                paint(cell, false)
+                if (key.name in have) {
+                    cell.alpha = 0.3f
+                    cell.contentDescription = "${key.label} 키 (이미 올림)"
+                } else {
+                    cell.isClickable = true
+                    cell.setOnClickListener {
+                        if (!multi) { dialog?.dismiss(); onPicked(listOf(key.name)); return@setOnClickListener }
+                        val on = chosen.add(key.name)
+                        if (!on) chosen.remove(key.name)
+                        paint(cell, on)
+                        updateOk()
+                    }
+                }
+                cells.addView(cell, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                    width = 0
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
+                })
+            }
+            box.addView(cells, LinearLayout.LayoutParams(match, wrap))
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(ScrollView(this).apply {
+                isScrollbarFadingEnabled = false   // 아래에 더 있다는 것이 보이게 스크롤 막대를 계속 보여 준다
+                addView(box)
+            })
+            .setNegativeButton("취소", null)
+            .setOnDismissListener { hideSystemBars() }
+        if (multi) builder.setPositiveButton("올리기") { _, _ -> if (chosen.isNotEmpty()) onPicked(chosen.toList()) }
+        dialog = builder.show()
+        updateOk()
     }
 
     // ---------- 메뉴 동작 ----------

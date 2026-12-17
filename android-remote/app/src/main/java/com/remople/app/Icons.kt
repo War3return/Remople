@@ -12,7 +12,7 @@ import android.view.View
 enum class Icon {
     GRID, BACK, HOME, RECENT, KEYBOARD_DOWN, WIFI,
     CAMERA, UPLOAD, VOL_UP, VOL_DOWN, KEYBOARD, SWAP, PIP,
-    SOUND_ON, SOUND_OFF, QUALITY, BATTERY, STATS, HIDE, EXIT, JOYSTICK, ADJUST,
+    SOUND_ON, SOUND_OFF, QUALITY, BATTERY, STATS, HIDE, EXIT, JOYSTICK, ADJUST, KEYCAP,
     /** 첫 화면 아래 탭 줄: 화면 목록 / 설정 */
     SCREENS, SETTINGS,
 }
@@ -138,6 +138,11 @@ class IconView(context: Context, icon: Icon, color: Int) : View(context) {
             Icon.JOYSTICK -> {
                 c.drawCircle(12f, 12f, 8.8f, stroke)
                 c.drawCircle(12f, 12f, 3.2f, fill)
+            }
+            Icon.KEYCAP -> {
+                // 키보드 키 하나: 키 모양 안에 글자 A
+                rect(c, 3.5f, 3.5f, 20.5f, 20.5f, 4f)
+                line(c, 8.5f, 16.5f, 12f, 7.5f, 15.5f, 16.5f); line(c, 9.9f, 13.3f, 14.1f, 13.3f)
             }
             Icon.ADJUST -> {
                 // 네 방향 화살표: 옮기기·크기 조절

@@ -486,7 +486,8 @@ public static class RemoteServer
             _ct = cts.Token;
             var encName = h264 ? await H264Encoder.EncoderNameAsync() : null;
             // pad: 방향키를 받는 대상(PC 프로그램 창)이면 폰이 조이스틱을 보여 준다
-            await SendTextAsync(JsonSerializer.Serialize(new { k = "codec", v = h264 ? "h264" : "jpeg", enc = encName, pad = target.HasKeys }));
+            // keys: 방향키 말고 다른 키도 받는다 (1.0.5부터) → 폰이 화면에 키 버튼을 올릴 수 있다
+            await SendTextAsync(JsonSerializer.Serialize(new { k = "codec", v = h264 ? "h264" : "jpeg", enc = encName, pad = target.HasKeys, keys = target.HasKeys }));
 
             // 안드로이드 글자 칸이 열리고 닫힐 때 폰에 알려서 폰 키보드를 띄우고 닫게 한다
             void OnIme(bool on) => _ = SendImeAsync(on);
@@ -689,7 +690,7 @@ public static class RemoteServer
                     break;
                 }
 
-                case "hold": // 조이스틱: n=Left·Right·Up·Down, d=1 누름 / 0 뗌
+                case "hold": // 조이스틱·키 버튼: n=키 이름(Left, Alt, A, F1 …), d=1 누름 / 0 뗌
                 {
                     string name = root.GetProperty("n").GetString() ?? "";
                     bool down = root.GetProperty("d").GetInt32() == 1;
